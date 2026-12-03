@@ -3,6 +3,7 @@ import Base from "../layouts/Base.astro";
 import IconWave from "../components/IconWave.astro";
 import Languages from "../components/Languages.astro";
 import Demo from "../components/Demo.astro";
+import { SPEAKER_LIST } from "../languages.js";
 
 const faq = [
   ["Do listeners need to install an app?",
@@ -16,7 +17,9 @@ const faq = [
   ["How accurate is it?",
    "It is machine translation, so it will make mistakes, most often with names. Add your congregation's names in the app so they come through correctly."],
   ["What does it cost?",
-   "Every congregation gets one free language-hour each month, with unlimited listeners. More hours come in prepaid bundles, from $20 for 4 hours to $250 for 70 hours. Silence and pauses aren't counted, and listeners pay nothing. See hearchurch.com/pricing."],
+   "Every new church starts with 14 days free, up to 20 language-hours, and no card is needed. After that, one free language-hour each month, with unlimited listeners. More hours come in prepaid bundles, from $20 for 4 hours to $250 for 70 hours. Silence and pauses aren't counted, and listeners pay nothing. See hearchurch.com/pricing."],
+  ["What computer does it need?",
+   "A Mac with macOS 14 or newer, with Apple silicon or an Intel chip. Apple silicon keeps closer to the speaker. Or a Windows 10 (version 1809 or newer) or Windows 11 PC, 64-bit, no graphics card needed: the Windows app is in beta, so request it at hearchurch.com/download."],
 ];
 
 const schema = [
@@ -25,13 +28,13 @@ const schema = [
     "@type": "SoftwareApplication",
     name: "Hear Church",
     applicationCategory: "MultimediaApplication",
-    operatingSystem: "macOS 14 or later (Apple silicon)",
+    operatingSystem: "macOS 14 or later (Apple silicon or Intel), Windows 10 (1809 or later) or Windows 11 (x64)",
     description: "Live translation for church meetings. A Mac translates the service as it's spoken, and listeners follow along on their own phones with captions and a spoken voice.",
     url: "https://hearchurch.com/",
     downloadUrl: "https://hearchurch.com/download",
     offers: { "@type": "AggregateOffer", lowPrice: "0", highPrice: "250.00", priceCurrency: "USD", offerCount: 5,
               url: "https://hearchurch.com/pricing",
-              description: "One free language-hour every month, unlimited listeners. Prepaid bundles: $20 for 4 hours, $50 for 11, $100 for 25, $250 for 70." },
+              description: "14 days free for new churches, up to 20 language-hours, no card needed. Then one free language-hour every month, unlimited listeners. Prepaid bundles: $20 for 4 hours, $50 for 11, $100 for 25, $250 for 70." },
   },
   {
     "@context": "https://schema.org",
@@ -79,12 +82,12 @@ const schema = [
       <li><b>Everyone listens on their phone</b>
         <span>Listeners scan the QR code or open your congregation's link, pick a language and put in headphones. Nothing to install.</span></li>
     </ol>
-    <p class="more"><a href="/how-it-works">See how it works</a></p>
+    <p class="more"><a href="/how-it-works">See how it works</a> or <a href="/setup">follow the setup guide</a></p>
   </section>
 
   <Languages>
     <h2>Languages</h2>
-    <p class="quiet intro">Listeners choose any of these on their own phone. The speaker can talk in English, French, Spanish or Russian.</p>
+    <p class="quiet intro">Listeners choose any of these on their own phone. The speaker can talk in {SPEAKER_LIST}.</p>
   </Languages>
 
   <section class="wrap band split">
