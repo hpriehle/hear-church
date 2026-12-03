@@ -62,7 +62,7 @@ function collect() {
   const churchName = church.value === "other" ? $("church-other").value.trim() : church.value;
   const email = $("email").value.trim().toLowerCase();
   const more = [...document.querySelectorAll("input.more")].map((i) => i.value.trim().toLowerCase()).filter(Boolean);
-  if (!churchName) return "Choose your church.";
+  if (!churchName) return church.value === "other" ? "Enter the name of your church." : "Choose your church.";
   if (name.length < 2) return "Enter the congregation's name.";
   if (!HC.isEmail(email)) return "Enter your e-mail address.";
   const bad = more.find((m) => !HC.isEmail(m));

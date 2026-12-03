@@ -85,6 +85,9 @@ def test_start_then_account_then_sign_in_again(size, hear, server, tmp_path):  #
         shot("start-empty")
         pg.click("#continue")
         assert msg("#form-msg") == "Choose your church."
+        pg.select_option("#church", value="other")
+        pg.click("#continue")
+        assert pg.inner_text("#form-msg") == "Enter the name of your church."
         pg.select_option("#church", label="The Church of Jesus Christ of Latter-day Saints")
         pg.click("#continue")
         assert pg.inner_text("#form-msg") == "Enter the congregation's name."
@@ -173,6 +176,7 @@ def test_start_then_account_then_sign_in_again(size, hear, server, tmp_path):  #
         pg.locator("#app-view").wait_for(state="visible")
         pg.wait_for_function("document.querySelector('#ov-message').textContent.length > 0")
         assert pg.inner_text("#ov-message").startswith("Free trial:")
+        assert not pg.is_visible("#ov-free-stat")   # the monthly free hour only after the trial
         shot("account")
         pg.click("#logout")
         pg.locator("#login-view").wait_for(state="visible")

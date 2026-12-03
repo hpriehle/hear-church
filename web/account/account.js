@@ -71,10 +71,11 @@ function renderOverview(usage) {
   $("ov-type").hidden = credits;
   $("ov-type").textContent = typeText();
   if (credits) {
+    $("ov-free-stat").hidden = !!bill.free_trial;   // the monthly free hour starts after the trial
     $("ov-free").textContent = HC.hours(bill.free_hours_left);
     $("ov-paid").textContent = HC.hours(Math.max(0, bill.paid_hours_left));
     $("ov-message").textContent = bill.free_trial ? bill.free_trial.text   // a new congregation's free trial
-      : bill.out_of_credit ? bill.message : "Every month starts with a free hour.";
+      : bill.out_of_credit ? bill.message : "Every month starts with a free language-hour.";
   }
   const rows = (usage.meetings || []).slice(0, 5);
   $("meetings").hidden = !rows.length;
@@ -105,7 +106,7 @@ function renderBilling(usage) {
     $("discount").textContent = disc ? `${disc.percent}% off your next bundle (from your code).` : "";
     $("bundles").innerHTML = bill.bundles.map((x) =>
       `<button type="button" data-usd="${x.usd}" ${bill.can_buy ? "" : "disabled"}><b>${HC.usd(price(x.usd))}</b>` +
-      `<span>${HC.hours(x.hours)} hours</span><span class="quiet small">${HC.usd(x.usd_per_hour)}/hour</span></button>`).join("");
+      `<span>${HC.hours(x.hours)} language-hours</span><span class="quiet small">${HC.usd(x.usd_per_hour)} per language-hour</span></button>`).join("");
     $("bundles").querySelectorAll("button").forEach((b) => b.onclick = () => buy(Number(b.dataset.usd)));
     $("buy-hint").textContent = !bill.can_buy ? "Buying hours isn't available yet. Write to support@hearchurch.com."
       : bill.card ? `One click charges your saved card (${brand(bill.card)}). Hours don't expire.`
@@ -123,9 +124,9 @@ function renderBilling(usage) {
     const a = bill.auto_topup;
     $("auto-on").checked = !!a.enabled;
     $("auto-on").disabled = !c;
-    $("auto-usd").innerHTML = bill.bundles.map((x) => `<option value="${x.usd}">$${x.usd} (${HC.hours(x.hours)} hours)</option>`).join("");
+    $("auto-usd").innerHTML = bill.bundles.map((x) => `<option value="${x.usd}">$${x.usd} (${HC.hours(x.hours)} language-hours)</option>`).join("");
     $("auto-usd").value = String(a.usd);
-    $("auto-hint").textContent = c ? `After a meeting, when fewer than ${HC.hours(a.below_hours)} paid hour is left, your card is charged for this bundle (at most once a day). Off by default.`
+    $("auto-hint").textContent = c ? `After a meeting, when fewer than ${HC.hours(a.below_hours)} paid language-hour is left, your card is charged for this bundle (at most once a day). Off by default.`
       : "Save a card first.";
   }
   const pays = usage.charges || [];
@@ -145,7 +146,7 @@ async function buy(usd) {
   try {
     if (bill.card && bill.can_save_card) {
       // 1-click always asks first.
-      const ok = await ask(`Buy ${HC.hours(x.hours)} hours for ${HC.usd(price(usd))} on ${brand(bill.card)}?`, `Buy for ${HC.usd(price(usd))}`);
+      const ok = await ask(`Buy ${HC.hours(x.hours)} language-hours for ${HC.usd(price(usd))} on ${brand(bill.card)}?`, `Buy for ${HC.usd(price(usd))}`);
       if (!ok) return;
       HC.say(msg, `Charging ${brand(bill.card)}…`);
       let r;

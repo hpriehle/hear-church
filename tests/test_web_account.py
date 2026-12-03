@@ -436,7 +436,7 @@ def test_one_click_asks_first_on_the_web_and_in_the_app():
 
     root = Path(__file__).resolve().parent.parent
     js = (root / "web/account/account.js").read_text()
-    assert "Buy ${HC.hours(x.hours)} hours for ${HC.usd(price(usd))} on ${brand(bill.card)}?" in js
+    assert "Buy ${HC.hours(x.hours)} language-hours for ${HC.usd(price(usd))} on ${brand(bill.card)}?" in js
     assert js.index("await ask(") < js.index('"/api/hc/topup"')
     swift = (root / "mac/HearChurch/Sources/SettingsView.swift").read_text()
     assert "if oneClick { confirmBuy = x }" in swift and 'on \\(b.card?.short ?? "your card")?' in swift

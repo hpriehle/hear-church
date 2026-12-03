@@ -73,12 +73,14 @@
         <h2>Overview</h2>
         <div id="ov-credits">
           <div class="stats">
-            <div class="stat"><b id="ov-free">–</b><span class="quiet">free hour left this month</span></div>
-            <div class="stat"><b id="ov-paid">–</b><span class="quiet">paid hours left</span></div>
+            <div class="stat" id="ov-free-stat"><b id="ov-free">–</b><span class="quiet">free language-hour left this month</span></div>
+            <div class="stat"><b id="ov-paid">–</b><span class="quiet">paid language-hours left</span></div>
           </div>
           <p id="ov-message" class="quiet"></p>
+          <p class="hint">Each language you translate counts separately, only while someone is speaking.</p>
         </div>
         <p id="ov-type" hidden></p>
+        <p><a href="https://hearchurch.com/setup">Setup guide</a></p>
         <h3>Last meetings</h3>
         <table id="meetings"><thead><tr><th>Date</th><th>Languages</th><th>Language-hours</th></tr></thead><tbody></tbody></table>
         <p id="no-meetings" class="quiet" hidden>No meetings yet.</p>
@@ -88,7 +90,7 @@
         <h2>Billing</h2>
         <div id="bill-type" hidden></div>
         <div id="bill-credits" hidden>
-          <h3>Buy hours</h3>
+          <h3>Buy language-hours</h3>
           <p id="discount" class="msg good" hidden></p>
           <div class="bundles" id="bundles"></div>
           <p id="buy-hint" class="hint"></p>
@@ -113,6 +115,7 @@
 
       <section class="card" id="code">
         <h2>Have a code?</h2>
+        <p class="hint">Using your own translation key? Enter the code we sent you.</p>
         <form id="code-form" class="row" novalidate>
           <input id="promo" type="text" maxlength="40" autocomplete="off" aria-label="Code" style="max-width:14rem">
           <button type="submit">Use code</button>
@@ -206,7 +209,7 @@
 <footer class="foot">
   <nav aria-label="Site">
     <a href="/">Hear Church</a> <a href="/how-it-works">How it works</a> <a href="/pricing">Pricing</a> <a href="/blog">Blog</a>
-    <a href="/download">Download for Mac</a> <a href="/listen">Find your congregation</a>
+    <a href="/download">Download for Mac or Windows</a> <a href="/listen">Find your congregation</a>
   </nav>
   <p><a href="/privacy">Privacy</a> <a href="/terms">Terms</a> <a href="mailto:support@hearchurch.com">support@hearchurch.com</a></p>
 </footer>
