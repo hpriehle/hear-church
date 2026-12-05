@@ -35,6 +35,8 @@ routes = [
   { pattern = "hearchurch.com/pricing", zone_name = "hearchurch.com" },
   { pattern = "hearchurch.com/setup", zone_name = "hearchurch.com" },
   { pattern = "hearchurch.com/lds*", zone_name = "hearchurch.com" },
+  { pattern = "hearchurch.com/languages*", zone_name = "hearchurch.com" },
+  { pattern = "hearchurch.com/multilingual", zone_name = "hearchurch.com" },
   { pattern = "hearchurch.com/blog*", zone_name = "hearchurch.com" },
 ]
 

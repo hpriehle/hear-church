@@ -44,10 +44,13 @@ const INDEXNOW_KEY = "b8a8b0718483acd04cef33be1f6d395c";
 
 // The marketing pages, built from site/ by Astro (docs/seo-site-structure.md). A page is live when its path matches
 // here, has a route in wrangler.toml and is in the sitemap; site/src/site.js lists the same pages.
-const SITE_PAGE = /^(\/(how-it-works|pricing|setup|lds|blog)(\/[a-z0-9-]+)?)?$/;
+const SITE_PAGE = /^(\/(how-it-works|pricing|setup|lds|blog|languages|multilingual)(\/[a-z0-9-]+)?)?$/;
 // Everything else this Worker answers itself.
 const OWN = /^\/(download(\/.*)?|source(\/[\w.-]+)?|appcast(?:-intel)?\.xml|privacy|terms|credits|sitemap\.xml|rr\.js|rrweb\.min\.js|[0-9a-f]{32}\.txt)$/;
-const SITE_PATHS = ["/", "/how-it-works", "/pricing", "/setup", "/lds", "/blog", "/blog/sacrament-meeting-translation", "/download"];
+const SITE_PATHS = ["/", "/how-it-works", "/pricing", "/setup", "/lds", "/multilingual", "/languages",
+  // one page per language in site/src/languages.js
+  ...["french", "wolof", "spanish", "russian", "portuguese", "ukrainian", "persian", "nepali", "vietnamese", "chinese", "english"].map((n) => `/languages/${n}`),
+  "/blog", "/blog/sacrament-meeting-translation", "/download"];
 
 const SITEMAP = `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
