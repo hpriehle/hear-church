@@ -1,0 +1,133 @@
+---
+// /features: what Hear Church does today, then what is planned. Every line under a "today" heading is on the live site
+// already (index, how-it-works, setup, pricing, lds, /privacy) or in the app; the Wolof voice on Intel Macs is
+// mac/HearChurch/Sources/Profile.swift. Money wording is copied from pricing.astro. Change them together.
+// Planned lists only work that has started in this repo. Move a line up only once it is released.
+import Base from "../layouts/Base.astro";
+import { APP_SCHEMA } from "../site.js";
+import { SPEAKER_LIST } from "../languages.js";
+import { LANGUAGE_PAGES } from "../language-pages.js";
+
+const today = [
+  ["For the person running it", [
+    ["Set up in about 5 minutes", "Install the app, enter your congregation and choose its languages."],
+    ["Any sound input", "The computer's built-in microphone or a cable from the sound system. You can choose any audio input the computer sees."],
+    ["A check before you start", "The app checks the microphone, the sound, its power and the internet first. If a cable comes loose mid-meeting, it warns you."],
+    ["A test sentence", "Press Play a test sentence, and a phone that's listening says a short sentence in its language."],
+    ["Speakers in other languages", "The person at the computer switches the language when a speaker changes. When the app hears a new language twice in a row, it adds it and offers Undo."],
+    ["Your own names", "Add your congregation's names under Settings, Glossary, and they come through as written."],
+    ["A sign to print", "The app prints a sign with your QR code in each language."],
+    ["A delay you can see", "The app shows how many seconds the voices are behind the speaker, and they speed up to catch up."],
+    ["Parts you keep private", "Turn translation off for anything that should stay private."],
+    ["A log of each meeting", "The computer keeps a log of each meeting, with the transcript and its translations, and you can delete it."],
+  ]],
+  ["For listeners", [
+    ["Nothing to install", "The translation plays in the phone's web browser. No app and no account."],
+    ["A QR code and a link", "Listeners scan the QR code or open your congregation's link, like hearchurch.com/your-church. The link stays the same every week."],
+    ["Captions and a voice", "Listeners read the captions and hear the voice, a few seconds behind the speaker."],
+    ["Their own language", "Each listener picks a language from the ones your church offers, and can pick again on their phone."],
+    ["Phones that wait and reconnect", "Before the meeting starts, phones show when it begins and wait. If a connection drops, it comes back by itself."],
+    ["No limit on listeners", "Any number can follow, and listeners pay nothing."],
+  ]],
+  ["The translation", [
+    ["The whole spoken service", "Sermons, talks, prayers and announcements are translated as they're spoken."],
+    ["Music is skipped", "Hymns and worship songs don't fill phones with noise."],
+    ["Published Bible wording", "When an English speaker names a verse, like “John 3:16”, Hear Church uses published wording where it has a Bible for that language. In other languages the verse is translated like the rest of the sermon."],
+    ["Latter-day Saint terms", "Hear Church knows Church terms and hymnbook titles, for wards and branches."],
+    ["Machine translation", "It will make mistakes, most often with names."],
+  ]],
+];
+
+const planned = [
+  "A public Windows app. Today it is in beta, by request.",
+  "An iPhone app for listeners.",
+  "Several rooms translated at once.",
+  "Wolof as a speaker's language.",
+];
+---
+<Base
+  title="Church Translation App Features | Hear Church"
+  description="What Hear Church does today: live captions and a spoken voice on listeners' phones, a Mac app for the person running it, prepaid hours, and what is planned."
+  schema={APP_SCHEMA}>
+
+  <section class="wrap top-sec">
+    <h1>What Hear Church does</h1>
+    <p class="lede">Hear Church translates a church service as it is spoken, and listeners follow on their own phones. This is what it does today, and what is planned.</p>
+  </section>
+
+  {today.map(([name, items]) => (
+    <section class="wrap band">
+      <h2>{name}</h2>
+      <ul class="feats">
+        {items.map(([what, how]) => <li><b>{what}</b><span>{how}</span></li>)}
+      </ul>
+    </section>
+  ))}
+
+  <section class="wrap band">
+    <h2>Languages</h2>
+    <p class="narrow">Listeners can choose {LANGUAGE_PAGES.map((l, i) => <>{i ? (i === LANGUAGE_PAGES.length - 1 ? " or " : ", ") : ""}<a href={l.href}>{l.name}</a></>)}. You turn on the ones your members need.</p>
+    <p class="narrow quiet">Speakers can talk in {SPEAKER_LIST}. Wolof is for listening. <a href="/languages">See each language</a>.</p>
+  </section>
+
+  <section class="wrap band split">
+    <div>
+      <h2>Where it runs</h2>
+      <ul class="plain">
+        <li><b>Mac.</b> macOS 14 or newer, with Apple silicon or an Intel chip. An Intel Mac is slower at turning speech into text, so the translation runs further behind the speaker. The Wolof voice isn't available on Intel Macs.</li>
+        <li><b>Windows.</b> The Windows app is in beta: <a href="/download#windows-beta">request it</a>.</li>
+        <li><b>Listeners.</b> A phone with a web browser, and headphones help.</li>
+        <li><b>Internet.</b> The computer needs internet to translate and to reach your listeners.</li>
+      </ul>
+    </div>
+    <div>
+      <h2>The sound stays in the building</h2>
+      <p>Speech is turned into text on the Mac itself, and the audio never leaves it. Only the text is sent out to be translated. Our server passes the captions and voice to listeners while the meeting is live and doesn't save them.</p>
+      <p><a href="/privacy">Read the privacy policy</a></p>
+    </div>
+  </section>
+
+  <section class="wrap band">
+    <h2>Billing</h2>
+    <p class="narrow">Pay only for the time someone is speaking, in each language you translate into. Every new church starts with 14 days free, up to 20 language-hours. After that, one free language-hour each month, then prepaid hours from $5 per language-hour.</p>
+    <ul class="plain narrow">
+      <li>Prepaid bundles, from $20 for 4 hours to $250 for 70 hours. Buy in the app or in your account.</li>
+      <li>Hours never expire, and you can get unused hours refunded.</li>
+      <li>No monthly plan, no contract.</li>
+      <li>Silence and pauses aren't counted.</li>
+      <li>A meeting is never cut off.</li>
+    </ul>
+    <p class="narrow"><a href="/pricing">See pricing</a></p>
+  </section>
+
+  <section class="wrap band" aria-labelledby="planned-h">
+    <h2 id="planned-h">Planned</h2>
+    <p class="narrow quiet">Not in Hear Church today. We are working on these, and we don't give dates.</p>
+    <ul class="plain narrow">
+      {planned.map((p) => <li>{p}</li>)}
+    </ul>
+  </section>
+
+  <section class="wrap band">
+    <h2>Ready for your first Sunday?</h2>
+    <p class="narrow quiet">Download the app, set it up this week and try it at your next service. The <a href="/setup">setup guide</a> walks you through it, and the <a href="/faq">questions page</a> answers the rest.</p>
+    <div class="ctas">
+      <a class="get" href="/download">Download for Mac or Windows</a>
+      <a class="second" href="/how-it-works">See how it works</a>
+    </div>
+  </section>
+</Base>
+
+<style>
+.top-sec { padding-top: clamp(1.25rem, 4vh, 2.5rem); padding-bottom: clamp(2.5rem, 6vh, 4rem); }
+.top-sec .lede { max-width: 38rem; margin: 0; }
+.feats { list-style: none; display: grid; gap: 1.5rem clamp(2rem, 4vw, 3.5rem); margin: 0; padding: 0; }
+.feats b { display: block; font-size: 1.3125rem; line-height: 1.25; margin-bottom: .3rem; }
+.feats span { color: var(--quiet); }
+.narrow { max-width: var(--read); }
+.plain { padding-left: 1.15rem; margin: .8rem 0 0; }
+.plain li { margin-bottom: .55rem; }
+.split { display: grid; gap: 2.5rem clamp(2rem, 5vw, 4rem); }
+@media (min-width: 48rem) { .feats { grid-template-columns: repeat(2, 1fr); } .split { grid-template-columns: 1fr 1fr; } }
+@media (min-width: 64rem) { .feats { grid-template-columns: repeat(3, 1fr); } }
+</style>

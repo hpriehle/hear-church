@@ -4,6 +4,7 @@ import IconWave from "../components/IconWave.astro";
 import Languages from "../components/Languages.astro";
 import Demo from "../components/Demo.astro";
 import { SPEAKER_LIST } from "../languages.js";
+import { APP_SCHEMA } from "../site.js";
 
 const faq = [
   ["Do listeners need to install an app?",
@@ -23,19 +24,7 @@ const faq = [
 ];
 
 const schema = [
-  {
-    "@context": "https://schema.org",
-    "@type": "SoftwareApplication",
-    name: "Hear Church",
-    applicationCategory: "MultimediaApplication",
-    operatingSystem: "macOS 14 or later (Apple silicon or Intel), Windows 10 (1809 or later) or Windows 11 (x64)",
-    description: "Live translation for church meetings. A Mac translates the service as it's spoken, and listeners follow along on their own phones with captions and a spoken voice.",
-    url: "https://hearchurch.com/",
-    downloadUrl: "https://hearchurch.com/download",
-    offers: { "@type": "AggregateOffer", lowPrice: "0", highPrice: "250.00", priceCurrency: "USD", offerCount: 5,
-              url: "https://hearchurch.com/pricing",
-              description: "14 days free for new churches, up to 20 language-hours, no card needed. Then one free language-hour every month, unlimited listeners. Prepaid bundles: $20 for 4 hours, $50 for 11, $100 for 25, $250 for 70." },
-  },
+  APP_SCHEMA,
   {
     "@context": "https://schema.org",
     "@type": "FAQPage",
@@ -82,7 +71,7 @@ const schema = [
       <li><b>Everyone listens on their phone</b>
         <span>Listeners scan the QR code or open your congregation's link, pick a language and put in headphones. Nothing to install.</span></li>
     </ol>
-    <p class="more"><a href="/how-it-works">See how it works</a> or <a href="/setup">follow the setup guide</a></p>
+    <p class="more"><a href="/how-it-works">See how it works</a>, <a href="/features">see every feature</a> or <a href="/setup">follow the setup guide</a></p>
   </section>
 
   <Languages>
@@ -95,6 +84,7 @@ const schema = [
       <h2>For any church service</h2>
       <p>Sermons, talks, prayers and announcements are translated as they're spoken. Music is skipped, so hymns and worship songs don't fill phones with noise. One Mac serves everyone who's listening.</p>
       <p class="quiet">Running a Latter-day Saint ward or branch? <a href="/lds">Hear Church knows Church terms and hymnbook titles.</a></p>
+      <p class="quiet">A small church with a few members who speak another language? <a href="/small-churches">Read about Hear Church for small churches.</a></p>
     </div>
     <div>
       <h2>The sound stays in the building</h2>
@@ -108,6 +98,7 @@ const schema = [
     <dl class="faq">
       {faq.map(([q, a]) => <><dt>{q}</dt><dd>{a}</dd></>)}
     </dl>
+    <p class="more"><a href="/faq">More questions and answers</a></p>
     <div class="ctas">
       <a class="get" href="/download">Download for Mac or Windows</a>
       <a class="second" href="/how-it-works">See how it works</a>
