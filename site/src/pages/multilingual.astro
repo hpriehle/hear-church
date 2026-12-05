@@ -1,0 +1,79 @@
+---
+// /multilingual: the audience page for congregations whose members speak other languages (where outreach email points).
+// Money, privacy and accuracy wording is copied from pricing.astro and setup.astro. Change them together.
+import Base from "../layouts/Base.astro";
+import { SPEAKER_LIST } from "../languages.js";
+import { LANGUAGE_PAGES } from "../language-pages.js";
+
+const faq = [
+  ["How many languages can we turn on?",
+   "As many of the " + LANGUAGE_PAGES.length + " as your members need. Each language the meeting is translated into is counted, so turn off a language you don't need that day and it costs nothing."],
+  ["How accurate is it?",
+   "It is machine translation, so it will make mistakes, most often with names. Add your congregation's names under Settings, Glossary, and they come through as written."],
+  ["What is recorded, and who sees it?",
+   "The sound never leaves your computer: speech is turned into text on the computer itself. Only the text is sent out to be translated. Our server passes captions and voice to listeners while the meeting is live and doesn't save them. The computer keeps a log of each meeting, with the transcript and its translations, and you can delete it. The privacy policy has the details."],
+  ["Our language isn't on the list. What then?",
+   "Email support@hearchurch.com and tell us which language your church needs."],
+];
+
+const schema = {
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  mainEntity: faq.map(([q, a]) => ({ "@type": "Question", name: q, acceptedAnswer: { "@type": "Answer", text: a } })),
+};
+---
+<Base
+  title="Church Translation for Multilingual Congregations | Hear Church"
+  description="Live translation for congregations whose members speak other languages. Everyone follows the sermon and prayers on their own phone, in their own language."
+  schema={schema}>
+
+  <article class="wrap">
+    <header class="head prose">
+      <h1>Live translation for a congregation with many languages</h1>
+      <p class="lede">When some of your members speak another language, Hear Church lets them follow the whole service as it happens. A Mac near the pulpit translates the sermon, prayers and announcements, and they listen on their own phones.</p>
+      <div class="ctas">
+        <a class="get" href="/download">Download for Mac</a>
+        <a class="second" href="/how-it-works">How it works</a>
+      </div>
+    </header>
+
+    <div class="prose">
+      <h2>When one interpreter isn't enough</h2>
+      <p>Many congregations lean on a bilingual member who whispers to the row beside them, or stands at the front and repeats each sentence. That covers one language, on the Sundays that person is there. Hear Church covers every language you turn on, every week.</p>
+      <ul>
+        <li><b>Several languages at once.</b> Turn on the languages your members need. One Mac serves everyone who's listening, and each listener picks their own language.</li>
+        <li><b>On the phones people already have.</b> Listeners scan the QR code or open your congregation's link, pick a language and put in headphones. Nothing to install, and no receivers to hand out.</li>
+        <li><b>Captions and a voice.</b> Listeners read the captions and hear the voice, a few seconds behind the speaker.</li>
+        <li><b>Speakers in other languages.</b> The person at the Mac switches the language when a speaker changes. Speakers can use {SPEAKER_LIST}. Hear Church then adds an English translation.</li>
+        <li><b>A sign in each language.</b> The app prints a sign with your QR code in each language, so a visitor can find the translation without asking.</li>
+      </ul>
+
+      <h2>For any denomination</h2>
+      <p>Hear Church translates any spoken service: sermons, talks, prayers and announcements. A homily, readings, prayers and announcements are translated the same way as any sermon. Music is skipped, so hymns and worship songs don't fill phones with noise.</p>
+      <p class="quiet">Running a Latter-day Saint ward or branch? <a href="/lds">Hear Church knows Church terms and hymnbook titles.</a></p>
+
+      <h2>Languages members can choose</h2>
+      <p>{LANGUAGE_PAGES.map((l, i) => <>{i ? (i === LANGUAGE_PAGES.length - 1 ? " and " : ", ") : ""}<a href={l.href}>{l.name}</a></>)}.</p>
+      <p class="quiet">Speakers can talk in {SPEAKER_LIST}. Wolof is for listening. <a href="/languages">See each language</a>.</p>
+
+      <h2>Try it on a real Sunday</h2>
+      <p>Every new church starts with 14 days free, up to 20 language-hours. No card is needed. The 14 days start with your first translated meeting. After that, one free language-hour each month, then prepaid hours from $5 per language-hour.</p>
+      <p>A language-hour is one hour of speech translated into one language. An hour translated into two languages is two language-hours. Silence and pauses aren't counted, and there is no limit on how many can listen. <a href="/pricing">See pricing</a>.</p>
+
+      <h2>Setting it up for your church</h2>
+      <p>The pastor or the sound volunteer can set it up in about 5 minutes on a Mac with Apple silicon or an Intel chip. The Windows app is in beta: <a href="/download">request it</a>. The <a href="/setup">setup guide</a> walks through the first Sunday.</p>
+
+      <h2>Questions</h2>
+      <dl class="faq">
+        {faq.map(([q, a]) => <><dt>{q}</dt><dd>{a}</dd></>)}
+      </dl>
+    </div>
+  </article>
+</Base>
+
+<style>
+.head { padding: clamp(1.5rem, 5vh, 3rem) 0 1.5rem; }
+article { padding-bottom: clamp(3rem, 8vh, 5rem); }
+.prose ul { padding-left: 1.2rem; }
+.prose li { margin-bottom: .7rem; }
+</style>

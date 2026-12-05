@@ -1,0 +1,39 @@
+---
+// /languages: every listener language, each linking to its own page.
+import Base from "../../layouts/Base.astro";
+import { LANGUAGE_PAGES } from "../../language-pages.js";
+import { SPEAKER_LIST } from "../../languages.js";
+---
+<Base
+  title={`Church Translation Languages: ${LANGUAGE_PAGES.length} You Can Listen In | Hear Church`}
+  description={`Hear Church translates a church service live into ${LANGUAGE_PAGES.length} languages. See each one: what listeners read and hear, and whether the speaker can talk in it.`}>
+  <section class="wrap list">
+    <h1>Languages Hear Church translates</h1>
+    <p class="lede">Listeners choose any of these on their own phone, with captions and a spoken voice. You turn on the ones your members need.</p>
+    <ul>
+      {LANGUAGE_PAGES.map((l) => (
+        <li>
+          <img src={`/download/media/flags/${l.flag}.svg`} width="48" height="36" alt="" loading="lazy" decoding="async">
+          <div>
+            <a href={l.href}><h2>{l.name} <span class="native" lang={l.code} dir={l.rtl ? "rtl" : undefined}>{l.native}</span></h2></a>
+            <p class="quiet">{l.short}</p>
+          </div>
+        </li>
+      ))}
+    </ul>
+    <p class="quiet">The speaker can talk in {SPEAKER_LIST}. Wolof is for listening. If your language isn't here, <a href="mailto:support@hearchurch.com">email us and tell us which</a>.</p>
+    <p class="quiet">Several languages in one congregation? See <a href="/multilingual">Hear Church for multilingual congregations</a>.</p>
+  </section>
+</Base>
+
+<style>
+.list { padding-top: clamp(1.5rem, 5vh, 3rem); padding-bottom: clamp(3rem, 8vh, 5rem); }
+.list ul { list-style: none; padding: 0; margin: 2rem 0; max-width: var(--read); }
+.list li { display: flex; gap: 1.1rem; align-items: flex-start; border-top: 1px solid var(--line); padding: 1.5rem 0; }
+.list li img { flex: none; margin-top: .3rem; border-radius: .25rem; box-shadow: 0 0 0 1px rgb(255 255 255 / .14); }
+.list li a { text-decoration: none; }
+.list li h2 { margin: 0 0 .4rem; color: var(--paper); }
+.list li a:hover h2 { color: var(--gold); }
+.list li p { margin: 0; }
+.native { color: var(--quiet); font-size: .75em; margin-left: .4rem; }
+</style>

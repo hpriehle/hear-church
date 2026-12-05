@@ -3,16 +3,18 @@
 // Hear Church's voice for that language plays. The audio files are real output of the app's voices (Piper:
 // fr_FR-siwis-medium CC BY 4.0, es_MX-ald-medium Unlicense, ru_RU-denis-medium CC0); the translations are ours.
 const english = "Good morning, and welcome. Today we're talking about how we can love our neighbor.";
+// only: one language code, for a page about that language (no picker then).
+const { only } = Astro.props;
 const langs = [
   { code: "fr", name: "French", text: "Bonjour et bienvenue. Aujourd'hui, nous allons parler de la façon dont nous pouvons aimer notre prochain." },
   { code: "es", name: "Spanish", text: "Buenos días y bienvenidos. Hoy vamos a hablar de cómo podemos amar a nuestro prójimo." },
   { code: "ru", name: "Russian", text: "Доброе утро и добро пожаловать. Сегодня мы поговорим о том, как мы можем любить своего ближнего." },
-];
+].filter((l) => !only || l.code === only);
 ---
 <div class="demo" data-demo>
-  <div class="pick" role="group" aria-label="Language to hear">
+  {langs.length > 1 && <div class="pick" role="group" aria-label="Language to hear">
     {langs.map((l, i) => <button type="button" data-lang={l.code} aria-pressed={i === 0 ? "true" : "false"}>{l.name}</button>)}
-  </div>
+  </div>}
 
   <div class="stage">
     <figure class="node speaker">
@@ -53,7 +55,7 @@ const langs = [
     const $ = (s) => demo.querySelector(s), $$ = (s) => demo.querySelectorAll(s);
     const said = $("[data-said]"), full = said.textContent, play = $("[data-play]"), mac = $("[data-mac]");
     const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
-    let lang = "fr", run = 0;
+    let lang = $("[data-audio]").dataset.audio, run = 0;
 
     const stop = () => { run++; $$("audio").forEach((a) => { a.pause(); a.currentTime = 0; }); demo.classList.remove("typing", "sending", "showing", "playing"); };
     const show = (code) => {
