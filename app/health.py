@@ -233,7 +233,9 @@ def state(p: Any, hub_listeners: dict[str, dict[str, int]] | None = None) -> dic
     stt = getattr(p, "stt", None)
     mic = p.mic_info() if hasattr(p, "mic_info") else {}
     q = getattr(p, "chunk_q", None)
-    return {"speakers": list(getattr(p, "speakers", []) or []), "targets": list(chans),
+    gain, too_quiet = p.auto_gain() if hasattr(p, "auto_gain") else (None, False)
+    return {"gain": _r(gain), "too_quiet": too_quiet,   # the automatic input gain now (audio_in.AutoGain)
+            "speakers": list(getattr(p, "speakers", []) or []), "targets": list(chans),
             "input": mic.get("mic_name") or getattr(p, "source_label", "") or "",
             "mic_warning": mic.get("mic_warning") or None,
             "asr_engine": getattr(stt, "engine", ""), "asr_model": _model(p),

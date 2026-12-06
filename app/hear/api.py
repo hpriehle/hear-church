@@ -924,8 +924,8 @@ def _num(x: Any) -> float | None:
 
 
 def health_line(slug: str, r: dict[str, Any]) -> str:
-    """One log line for a health report: "riga-2 health: mic -32 dB speech 18s/30s, asr 6 seg, lag 4s, tr 6/6 ok,
-    listeners en:3"."""
+    """One log line for a health report: "riga-2 health: mic -32 dB gain x2.1 speech 18s/30s, asr 6 seg, lag 4s,
+    tr 6/6 ok, listeners en:3"."""
     kind = r.get("kind")
     head = f"{slug} health" + ("" if kind == "periodic" else f" {kind}")
     if kind == "error":
@@ -939,7 +939,9 @@ def health_line(slug: str, r: dict[str, Any]) -> str:
                      f" ({sys_.get('build') or '?'}) {sys_.get('arch') or '?'}")
     mic = r.get("mic") if isinstance(r.get("mic"), dict) else {}
     db_, speech, win = _num(mic.get("rms_db")), _num(mic.get("speech_s")), _num(r.get("window_s"))
-    parts.append(f"mic {'-' if db_ is None else f'{db_:.0f}'} dB speech {speech or 0:.0f}s/{win or 0:.0f}s")
+    gain = _num(r.get("gain"))   # the Mac's automatic input gain; apps up to 0.3.1 don't send it
+    g = "" if gain is None else f" gain x{gain:.1f}" + (" (voice still too quiet)" if r.get("too_quiet") else "")
+    parts.append(f"mic {'-' if db_ is None else f'{db_:.0f}'} dB{g} speech {speech or 0:.0f}s/{win or 0:.0f}s")
     asr = r.get("asr") if isinstance(r.get("asr"), dict) else {}
     a = f"asr {_num(asr.get('segments')) or 0:.0f} seg"
     if r.get("asr_stepped_down"):

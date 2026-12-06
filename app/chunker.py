@@ -8,6 +8,7 @@ Rules (all configurable in [vad]):
 """
 from __future__ import annotations
 
+import logging
 import time
 from collections import deque
 from dataclasses import dataclass, field
@@ -16,6 +17,8 @@ from pathlib import Path
 import numpy as np
 
 from .config import MODELS_DIR, VadCfg
+
+log = logging.getLogger("chunker")
 
 SR = 16000
 FRAME = 512                      # Silero v5 window at 16 kHz
@@ -79,6 +82,9 @@ class Chunker:
 
     PREROLL_FRAMES = 6           # ~190 ms kept before speech starts
     TAIL_KEEP_FRAMES = 4         # ~130 ms of trailing silence kept on a chunk
+    # Silero's recurrent state drifts over long non-speech (loud music, noise) and then misses speech for a
+    # while: start it afresh after this long without speech.
+    IDLE_RESET_FRAMES = int(10 / FRAME_S)
 
     def __init__(self, cfg: VadCfg, vad: SileroVad | None = None):
         self.cfg = cfg
@@ -90,6 +96,9 @@ class Chunker:
         self._speaking = False
         self._silence_run = 0
         self._pos = 0.0
+        self._idle = 0               # frames since the last speech, outside a chunk
+        self._idle_peak = 0.0        # the loudest sample in them
+        self._idle_logged = False    # one log line per stretch without speech
 
     # ------------------------------------------------------------------ api
     def feed(self, frame: np.ndarray, t_capture: float) -> list[Chunk]:
@@ -110,8 +119,18 @@ class Chunker:
                 self._frames = list(self._preroll) + [f]
                 self._preroll.clear()
                 self._silence_run = 0
+                self._idle, self._idle_peak, self._idle_logged = 0, 0.0, False
             else:
                 self._preroll.append(f)
+                self._idle += 1
+                self._idle_peak = max(self._idle_peak, float(np.abs(frame).max()))
+                if self._idle >= self.IDLE_RESET_FRAMES:
+                    if self._idle_peak > 0.03 and not self._idle_logged:   # sound, yet no speech heard in it
+                        self._idle_logged = True
+                        log.info("no speech in %.0f s of sound (peak %.0f dB): speech detector started afresh",
+                                 self._idle * FRAME_S, 20 * np.log10(self._idle_peak))
+                    self._idle, self._idle_peak = 0, 0.0
+                    self.vad.reset()
             return []
 
         self._frames.append(f)

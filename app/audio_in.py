@@ -18,7 +18,7 @@ from typing import Callable, Iterator
 
 import numpy as np
 
-from .chunker import FRAME, SR, Chunk, Chunker
+from .chunker import FRAME, FRAME_S, SR, Chunk, Chunker
 
 log = logging.getLogger("audio")
 
@@ -357,16 +357,51 @@ class FileSource(Source):
         self._stop.set()
 
 
+class AutoGain:
+    """Turns quiet input up before the voice detector hears it (a built-in mic across a room): the loudest recent
+    sound is raised to TARGET, by at most MAX. Never turns input down, so loud input passes as it is. The gain
+    drops at once when something loud comes and rises 1 dB a second, so it doesn't pump between words."""
+
+    TARGET = 0.06                # frame RMS (about -24 dBFS) the loudest recent sound is raised to
+    MAX = 10.0                   # +20 dB
+    RELEASE = 10 ** (-FRAME_S / 20)   # the measured loudness falls 1 dB a second
+    QUIET_DB = -60.0             # speech frames below this mean (a mic level of about -55 dB) are too quiet at MAX
+
+    def __init__(self):
+        self.env = self.TARGET / self.MAX   # loudest recent frame RMS; starts at full gain
+        self.gain = self.MAX
+        self.voice_db: float | None = None  # how loud the frames taken for speech came in (dBFS, a few seconds' mean)
+        self.too_quiet = False              # the voice is still too quiet at full gain
+
+    def __call__(self, frame: np.ndarray, rms: float) -> np.ndarray:
+        self.env = max(rms, self.env * self.RELEASE)
+        self.gain = min(self.MAX, max(1.0, self.TARGET / self.env))
+        return np.clip(frame * self.gain, -1.0, 1.0) if self.gain != 1.0 else frame
+
+    def heard_speech(self, rms: float) -> None:
+        """A frame the voice detector took for speech, as it came in: is the voice loud enough for the boost?
+        The mean is over dB, so a cough or a bang hardly moves it."""
+        db = 20 * np.log10(rms)
+        self.voice_db = db if self.voice_db is None else self.voice_db + (db - self.voice_db) / 100   # ~3 s
+        if self.voice_db < self.QUIET_DB:
+            self.too_quiet = True
+        elif self.voice_db > self.QUIET_DB + 3:
+            self.too_quiet = False
+
+
 class CaptureWorker(threading.Thread):
-    """Reads a Source, runs the chunker, reports levels, and calls back with chunks."""
+    """Reads a Source, turns quiet input up (AutoGain), runs the chunker, reports levels (as they came in, before
+    the automatic gain), and calls back with chunks. `gain` is the operator's own setting: applied first, the
+    automatic gain works on what it gives."""
 
     def __init__(self, source: Source, chunker: Chunker, gain: float,
                  on_chunk: Callable[[Chunk], None], on_level: Callable[[float], None],
-                 on_end: Callable[[str | None], None]):
+                 on_end: Callable[[str | None], None], auto_gain: bool = True):
         super().__init__(daemon=True, name="capture")
         self.source = source
         self.chunker = chunker
         self.gain = gain
+        self.auto = AutoGain() if auto_gain else None
         self.on_chunk = on_chunk
         self.on_level = on_level
         self.on_end = on_end
@@ -385,13 +420,18 @@ class CaptureWorker(threading.Thread):
                 for i in range(n_frames):
                     frame = buf[i * FRAME:(i + 1) * FRAME]
                     t_frame = t_last - ((n_frames - 1 - i) * FRAME + remaining_after) / SR
-                    level_acc.append(float(np.sqrt(np.mean(frame ** 2)) + 1e-9))
+                    frame_rms = float(np.sqrt(np.mean(frame ** 2)) + 1e-9)
+                    level_acc.append(frame_rms)
                     if len(level_acc) >= 3:  # ~100 ms
                         rms = max(level_acc)
                         level_acc.clear()
                         self.on_level(20 * np.log10(rms))
+                    if self.auto:
+                        frame = self.auto(frame, frame_rms)
                     for chunk in self.chunker.feed(frame, t_frame):
                         self.on_chunk(chunk)
+                    if self.auto and self.chunker._speaking:
+                        self.auto.heard_speech(frame_rms)
                 buf = buf[n_frames * FRAME:]
             for chunk in self.chunker.flush():
                 self.on_chunk(chunk)

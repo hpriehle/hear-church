@@ -33,6 +33,9 @@ from .translate.prompts import whisper_hints
 
 log = logging.getLogger("pipeline")
 
+TOO_QUIET = ("The microphone hears the speaker too quietly. Move the Mac closer or turn up Input volume in "
+             "Sound settings.")
+
 
 class Pipeline:
     live = None                    # Live English: (LiveSender, mDNS closer) while it sends the room audio
@@ -249,11 +252,17 @@ class Pipeline:
             self.stt_loading = False
 
     def mic_info(self) -> dict[str, Any]:
-        """`mic_name` / `mic_warning` for /api/status: the microphone in use and why it isn't delivering sound."""
+        """`mic_name` / `mic_warning` for /api/status: the microphone in use and why it isn't delivering sound, or
+        that the voice is too quiet even with the automatic gain (the app shows the sentence on its main screen)."""
         src = self.worker.source if self.worker else None
-        if src is None or not hasattr(src, "warning"):
-            return {"mic_name": None, "mic_warning": None}
-        return {"mic_name": getattr(src, "name", None), "mic_warning": src.warning}
+        quiet = TOO_QUIET if self.auto_gain()[1] else None
+        return {"mic_name": getattr(src, "name", None), "mic_warning": getattr(src, "warning", None) or quiet}
+
+    def auto_gain(self) -> tuple[float | None, bool]:
+        """The automatic gain in use (None when it is off or nothing is captured) and whether speech is still too
+        quiet with it."""
+        auto = getattr(self.worker, "auto", None)
+        return (auto.gain, auto.too_quiet) if auto else (None, False)
 
     def live_english(self) -> dict[str, Any]:
         """For /api/status: the setting, and while sending, how many phones listen and on which input path."""
@@ -350,7 +359,7 @@ class Pipeline:
         self.meeting_id = self.session_id = mid
         self._stats_cache = None
         self.worker = CaptureWorker(source, chunker, a.input_gain, self._on_chunk_thread,
-                                    self._on_level_thread, self._on_end_thread)
+                                    self._on_level_thread, self._on_end_thread, auto_gain=a.auto_gain)
         self.capturing = True
         self.running = True
         self.source_label = source.label
@@ -666,6 +675,7 @@ class Pipeline:
             "source": self.source_label,
             "started_at": self.started_at,
             "level_db": round(self.level_db, 1),
+            "auto_gain": self.auto_gain()[0],
             "backlog_s": max((c["backlog_s"] for c in chans.values()), default=0.0),
             "behind_s": {code: c["behind_s"] for code, c in chans.items() if c["behind_s"] is not None},
             "queues": {"stt": self.chunk_q.qsize()},
