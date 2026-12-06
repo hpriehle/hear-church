@@ -37,9 +37,9 @@ class Spy(Chunker):
         super().__init__(VadCfg(), vad)
         self.fed = []
 
-    def feed(self, frame, t):
+    def feed(self, frame, t, rms=None):
         self.fed.append(frame.copy())
-        return super().feed(frame, t)
+        return super().feed(frame, t, rms)
 
 
 def capture(x, chunker, auto_gain=True):
@@ -85,7 +85,7 @@ def test_silence_and_room_noise_are_not_speech():
 
 
 def test_loud_input_passes_unchanged_and_never_clips():
-    loud = noise(5, 0.2)
+    loud = noise(5, 0.3)
     spy = Spy(never_speech)
     w, _ = capture(loud, spy)
     fed = np.concatenate(spy.fed)
@@ -105,19 +105,40 @@ def test_gain_rises_slowly_so_it_does_not_pump_between_words():
     g0 = auto.gain
     for _ in range(int(1 / FRAME_S)):                        # a second's pause
         auto(np.zeros(FRAME, np.float32), 1e-9)
-    assert g0 == pytest.approx(2.0) and auto.gain / g0 < 1.13   # 1 dB a second
+    assert g0 == pytest.approx(AutoGain.TARGET / 0.03) and auto.gain / g0 < 1.13   # 1 dB a second
 
 
 def test_too_quiet_is_set_by_a_faint_voice_and_clears_with_a_louder_one():
     auto = AutoGain()
     for _ in range(300):
-        auto.heard_speech(0.0005)                            # -66 dB: too faint even at the full gain
+        auto.heard(0.0005, True)                             # -66 dB: too faint even at the full gain
     assert auto.too_quiet
-    auto.heard_speech(0.5)                                   # one cough doesn't clear it
+    auto.heard(0.5, True)                                    # one cough doesn't clear it
     assert auto.too_quiet
     for _ in range(300):
-        auto.heard_speech(0.004)                             # -48 dB: the gain is enough again
+        auto.heard(0.004, True)                              # -48 dB: the gain is enough again
     assert not auto.too_quiet
+
+
+def test_too_quiet_is_set_when_there_is_sound_but_the_voice_detector_finds_no_speech():
+    w, voiced = capture(noise(40, 0.006), Spy(never_speech))          # -44 dB of sound, never taken for speech
+    assert voiced == 0.0 and w.auto.too_quiet
+    w, _ = capture(np.concatenate([noise(40, 0.006), np.zeros(55 * SR)]), Spy(never_speech))
+    assert not w.auto.too_quiet                                       # the room went silent: nothing to warn about
+    w, _ = capture(noise(40, 0.3), Spy(never_speech))                 # loud sound without speech (a hymn): not "quiet"
+    assert not w.auto.too_quiet
+
+
+def test_health_report_carries_what_the_voice_detector_saw():
+    x = noise(2, 0.01)
+    x[100] = 1.0
+    w, _ = capture(x, Spy(never_speech))
+    st = w.take_stats()
+    assert st == {"p_max": 0.0, "near_s": 0.0, "peak_db": 0.0, "clipped": 1, "restarts": 0}
+    assert w.take_stats()["clipped"] == 0   # a new window
+    p = Pipeline.__new__(Pipeline)
+    p.worker = None
+    assert p.capture_stats() == {}
 
 
 def test_pipeline_warns_while_the_voice_is_too_quiet():
@@ -139,13 +160,22 @@ def test_health_line_shows_the_gain_and_stays_as_it_was_without_it():
     assert "gain x10.0 (voice still too quiet) speech" in health_line("harlem-1st",
                                                                        {**r, "gain": 10.0, "too_quiet": True})
     assert "gain" not in health_line("harlem-1st", {**r, "gain": None, "too_quiet": False})   # automatic gain off
+    vad = {"p_max": 0.04, "near_s": 0.0, "peak_db": -31.0, "clipped": 0, "restarts": 3}
+    assert "mic -47 dB gain x20.0 vad 0.04 (3 restarts) speech" in health_line("harlem-1st",
+                                                                                {**r, "gain": 20.0, "vad": vad})
+    assert "vad 0.90 clipped speech" in health_line("harlem-1st", {**r, "vad": {"p_max": 0.9, "clipped": 12}})
 
 
-def test_voice_detector_starts_afresh_after_a_long_stretch_without_speech():
+def test_watchdog_starts_the_voice_detector_afresh_and_logs_when_there_was_sound(caplog):
     resets = []
-    never_speech_counted = lambda frame: 0.0   # noqa: E731
-    never_speech_counted.reset = lambda: resets.append(1)
-    ch = Chunker(VadCfg(), never_speech_counted)
-    for i in range(int(25 / FRAME_S)):
+    vad = lambda frame: 0.0   # noqa: E731
+    vad.reset = lambda: resets.append(1)
+    ch = Chunker(VadCfg(), vad)
+    for i in range(int(20 / FRAME_S)):                       # silence: started afresh every 10 s, nothing to say
         ch.feed(np.zeros(FRAME, np.float32), i * FRAME_S)
-    assert len(resets) == 2   # every 10 s without speech
+    assert len(resets) == 2 and ch.take_restarts() == 0 and not caplog.records
+    for i in range(int(20 / FRAME_S)):                       # sound the detector finds no speech in
+        ch.feed(np.full(FRAME, 0.1, np.float32), i * FRAME_S)
+    assert len(resets) == 4 and ch.take_restarts() == 2
+    assert [r.message for r in caplog.records] == [          # one line for the stretch
+        "no speech found in 10 s with 10 s of sound (highest speech probability 0.00): speech detector started afresh"]

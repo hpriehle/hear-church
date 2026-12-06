@@ -264,6 +264,11 @@ class Pipeline:
         auto = getattr(self.worker, "auto", None)
         return (auto.gain, auto.too_quiet) if auto else (None, False)
 
+    def capture_stats(self) -> dict[str, Any]:
+        """What the voice detector saw since the last call (CaptureWorker.take_stats), for the health report."""
+        take = getattr(self.worker, "take_stats", None)
+        return take() if take else {}
+
     def live_english(self) -> dict[str, Any]:
         """For /api/status: the setting, and while sending, how many phones listen and on which input path."""
         live = self.live

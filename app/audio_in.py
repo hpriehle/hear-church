@@ -359,34 +359,54 @@ class FileSource(Source):
 
 class AutoGain:
     """Turns quiet input up before the voice detector hears it (a built-in mic across a room): the loudest recent
-    sound is raised to TARGET, by at most MAX. Never turns input down, so loud input passes as it is. The gain
-    drops at once when something loud comes and rises 1 dB a second, so it doesn't pump between words."""
+    sound is raised to TARGET, by at most MAX. The detector misses far-off, echoing speech unless it is loud
+    (far.py numbers in the commit message). Never turns input down, so loud input passes as it is. The gain drops at once
+    when something loud comes and rises 1 dB a second, so it doesn't pump between words; no sample is pushed past
+    full scale."""
 
-    TARGET = 0.06                # frame RMS (about -24 dBFS) the loudest recent sound is raised to
-    MAX = 10.0                   # +20 dB
+    TARGET = 0.2                 # frame RMS (about -14 dBFS) the loudest recent sound is raised to
+    MAX = 50.0                   # +34 dB
     RELEASE = 10 ** (-FRAME_S / 20)   # the measured loudness falls 1 dB a second
-    QUIET_DB = -60.0             # speech frames below this mean (a mic level of about -55 dB) are too quiet at MAX
+    QUIET_DB = -63.0             # speech frames below this mean (a mic level of about -58 dB) are too quiet at MAX
+    SOUND = 10 ** (-50 / 20)     # a frame louder than this is sound in the room, not the microphone's own hiss
+    WINDOW = int(30 / FRAME_S)   # sound but no speech for this long = the speaker isn't heard
 
     def __init__(self):
         self.env = self.TARGET / self.MAX   # loudest recent frame RMS; starts at full gain
         self.gain = self.MAX
         self.voice_db: float | None = None  # how loud the frames taken for speech came in (dBFS, a few seconds' mean)
-        self.too_quiet = False              # the voice is still too quiet at full gain
+        self.faint = False                  # the voice is still too quiet at full gain
+        self.unheard = False                # quiet sound in the room, yet the voice detector found no speech in it
+        self._n = self._sound = self._speech = 0
+
+    @property
+    def too_quiet(self) -> bool:
+        return self.faint or self.unheard
 
     def __call__(self, frame: np.ndarray, rms: float) -> np.ndarray:
         self.env = max(rms, self.env * self.RELEASE)
         self.gain = min(self.MAX, max(1.0, self.TARGET / self.env))
-        return np.clip(frame * self.gain, -1.0, 1.0) if self.gain != 1.0 else frame
+        if self.gain == 1.0:
+            return frame
+        return frame * min(self.gain, 0.98 / max(float(np.abs(frame).max()), 1e-9))
 
-    def heard_speech(self, rms: float) -> None:
-        """A frame the voice detector took for speech, as it came in: is the voice loud enough for the boost?
-        The mean is over dB, so a cough or a bang hardly moves it."""
-        db = 20 * np.log10(rms)
-        self.voice_db = db if self.voice_db is None else self.voice_db + (db - self.voice_db) / 100   # ~3 s
-        if self.voice_db < self.QUIET_DB:
-            self.too_quiet = True
-        elif self.voice_db > self.QUIET_DB + 3:
-            self.too_quiet = False
+    def heard(self, rms: float, speech: bool) -> None:
+        """Every frame as it came in, and whether the voice detector took it for speech. Two ways the speaker is
+        too quiet: the voice is faint even at the full gain (the mean is over dB, so a cough hardly moves it), or
+        WINDOW passed with 5 s of sound in a quiet room and under a second of speech found in it."""
+        if speech:
+            db = 20 * np.log10(rms)
+            self.voice_db = db if self.voice_db is None else self.voice_db + (db - self.voice_db) / 100   # ~3 s
+            if self.voice_db < self.QUIET_DB:
+                self.faint = True
+            elif self.voice_db > self.QUIET_DB + 3:
+                self.faint = False
+        self._n += 1
+        self._sound += rms > self.SOUND
+        self._speech += speech
+        if self._n >= self.WINDOW:
+            self.unheard = self._sound * FRAME_S >= 5 and self._speech * FRAME_S < 1 and self.gain >= 8
+            self._n = self._sound = self._speech = 0
 
 
 class CaptureWorker(threading.Thread):
@@ -405,6 +425,19 @@ class CaptureWorker(threading.Thread):
         self.on_chunk = on_chunk
         self.on_level = on_level
         self.on_end = on_end
+        self.stats = self._new_stats()   # what the detector saw since the last take_stats (health reports)
+
+    @staticmethod
+    def _new_stats() -> dict:
+        return {"p_max": 0.0, "near": 0, "peak": 0.0, "clipped": 0}
+
+    def take_stats(self) -> dict:
+        """For the health report, and a new window: the voice detector's highest speech probability, seconds it was
+        at 0.1 or more, the input's highest sample (dBFS) and how many samples were at full scale."""
+        st, self.stats = self.stats, self._new_stats()
+        return {"p_max": round(st["p_max"], 2), "near_s": round(st["near"] * FRAME_S, 1),
+                "peak_db": round(20 * float(np.log10(max(st["peak"], 1e-9))), 1), "clipped": st["clipped"],
+                "restarts": self.chunker.take_restarts()}
 
     def run(self):
         err = None
@@ -426,12 +459,18 @@ class CaptureWorker(threading.Thread):
                         rms = max(level_acc)
                         level_acc.clear()
                         self.on_level(20 * np.log10(rms))
+                    st, peak = self.stats, float(np.abs(frame).max())
+                    st["peak"] = max(st["peak"], peak)
+                    if peak >= 0.99:
+                        st["clipped"] += int((np.abs(frame) >= 0.99).sum())
                     if self.auto:
                         frame = self.auto(frame, frame_rms)
-                    for chunk in self.chunker.feed(frame, t_frame):
+                    for chunk in self.chunker.feed(frame, t_frame, frame_rms):
                         self.on_chunk(chunk)
-                    if self.auto and self.chunker._speaking:
-                        self.auto.heard_speech(frame_rms)
+                    st["p_max"] = max(st["p_max"], self.chunker.prob)
+                    st["near"] += self.chunker.prob >= 0.1
+                    if self.auto:
+                        self.auto.heard(frame_rms, self.chunker._speaking)
                 buf = buf[n_frames * FRAME:]
             for chunk in self.chunker.flush():
                 self.on_chunk(chunk)

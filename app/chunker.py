@@ -82,8 +82,8 @@ class Chunker:
 
     PREROLL_FRAMES = 6           # ~190 ms kept before speech starts
     TAIL_KEEP_FRAMES = 4         # ~130 ms of trailing silence kept on a chunk
-    # Silero's recurrent state drifts over long non-speech (loud music, noise) and then misses speech for a
-    # while: start it afresh after this long without speech.
+    # Watchdog: after this long without a speech frame the detector starts afresh (its recurrent state drifts over
+    # long loud non-speech and then misses speech for a while); logged when there was sound in that stretch.
     IDLE_RESET_FRAMES = int(10 / FRAME_S)
 
     def __init__(self, cfg: VadCfg, vad: SileroVad | None = None):
@@ -96,12 +96,16 @@ class Chunker:
         self._speaking = False
         self._silence_run = 0
         self._pos = 0.0
-        self._idle = 0               # frames since the last speech, outside a chunk
-        self._idle_peak = 0.0        # the loudest sample in them
+        self.prob = 0.0              # the detector's speech probability for the last frame
+        self._idle = 0               # frames since the last speech frame
+        self._idle_sound = 0         # how many of them had sound (as it came in)
+        self._idle_prob = 0.0        # the detector's highest probability in them
         self._idle_logged = False    # one log line per stretch without speech
+        self._restarts = 0           # fresh starts after a stretch with sound, since take_restarts
 
     # ------------------------------------------------------------------ api
-    def feed(self, frame: np.ndarray, t_capture: float) -> list[Chunk]:
+    def feed(self, frame: np.ndarray, t_capture: float, rms: float | None = None) -> list[Chunk]:
+        """`rms`: how loud the frame came in, when `frame` was turned up since (the watchdog's "was there sound")."""
         prob = self.vad(frame)
         f = _Frame(frame, prob, t_capture, self._pos)
         self._pos += FRAME_S
@@ -112,6 +116,8 @@ class Chunker:
         else:
             self._speaking = prob >= thr
         f.speech = self._speaking
+        self.prob = prob
+        self._watchdog(float(np.sqrt(np.mean(frame ** 2))) if rms is None else rms, prob)
 
         if not self._in_chunk:
             if f.speech:
@@ -119,23 +125,38 @@ class Chunker:
                 self._frames = list(self._preroll) + [f]
                 self._preroll.clear()
                 self._silence_run = 0
-                self._idle, self._idle_peak, self._idle_logged = 0, 0.0, False
             else:
                 self._preroll.append(f)
-                self._idle += 1
-                self._idle_peak = max(self._idle_peak, float(np.abs(frame).max()))
-                if self._idle >= self.IDLE_RESET_FRAMES:
-                    if self._idle_peak > 0.03 and not self._idle_logged:   # sound, yet no speech heard in it
-                        self._idle_logged = True
-                        log.info("no speech in %.0f s of sound (peak %.0f dB): speech detector started afresh",
-                                 self._idle * FRAME_S, 20 * np.log10(self._idle_peak))
-                    self._idle, self._idle_peak = 0, 0.0
-                    self.vad.reset()
             return []
 
         self._frames.append(f)
         self._silence_run = 0 if f.speech else self._silence_run + 1
         return self._maybe_cut()
+
+    def _watchdog(self, rms: float, prob: float) -> None:
+        if self._speaking:
+            self._idle = self._idle_sound = 0
+            self._idle_prob, self._idle_logged = 0.0, False
+            return
+        self._idle += 1
+        self._idle_sound += rms > 0.003          # about -50 dBFS: sound in the room, not the microphone's hiss
+        self._idle_prob = max(self._idle_prob, prob)
+        if self._idle >= self.IDLE_RESET_FRAMES:
+            if self._idle_sound * FRAME_S >= 3:   # sound, yet no speech found in it
+                self._restarts += 1
+                if not self._idle_logged:         # once per stretch without speech (a hymn is many of these)
+                    self._idle_logged = True
+                    log.warning("no speech found in %.0f s with %.0f s of sound (highest speech probability %.2f): "
+                                "speech detector started afresh", self._idle * FRAME_S,
+                                self._idle_sound * FRAME_S, self._idle_prob)
+            self._idle = self._idle_sound = 0
+            self._idle_prob = 0.0
+            self.vad.reset()
+
+    def take_restarts(self) -> int:
+        """How often the watchdog started the detector afresh after sound without speech, since the last call."""
+        n, self._restarts = self._restarts, 0
+        return n
 
     def flush(self) -> list[Chunk]:
         """End of input: emit whatever is left."""
