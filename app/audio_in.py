@@ -360,13 +360,13 @@ class FileSource(Source):
 class AutoGain:
     """Turns quiet input up before the voice detector hears it (a built-in mic across a room): the loudest recent
     sound is raised to TARGET, by at most MAX. The detector misses far-off, echoing speech unless it is loud
-    (far.py numbers in the commit message). Never turns input down, so loud input passes as it is. The gain drops at once
-    when something loud comes and rises 1 dB a second, so it doesn't pump between words; no sample is pushed past
+    (numbers in the commit messages). Never turns input down, so loud input passes as it is. The gain drops at once
+    when something loud comes and rises 3 dB a second, so it hardly pumps between words; no sample is pushed past
     full scale."""
 
     TARGET = 0.2                 # frame RMS (about -14 dBFS) the loudest recent sound is raised to
     MAX = 50.0                   # +34 dB
-    RELEASE = 10 ** (-FRAME_S / 20)   # the measured loudness falls 1 dB a second
+    RELEASE = 10 ** (-3 * FRAME_S / 20)   # the measured loudness falls 3 dB a second (a quiet voice after a hymn)
     QUIET_DB = -63.0             # speech frames below this mean (a mic level of about -58 dB) are too quiet at MAX
     SOUND = 10 ** (-50 / 20)     # a frame louder than this is sound in the room, not the microphone's own hiss
     WINDOW = int(30 / FRAME_S)   # sound but no speech for this long = the speaker isn't heard

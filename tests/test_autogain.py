@@ -105,7 +105,7 @@ def test_gain_rises_slowly_so_it_does_not_pump_between_words():
     g0 = auto.gain
     for _ in range(int(1 / FRAME_S)):                        # a second's pause
         auto(np.zeros(FRAME, np.float32), 1e-9)
-    assert g0 == pytest.approx(AutoGain.TARGET / 0.03) and auto.gain / g0 < 1.13   # 1 dB a second
+    assert g0 == pytest.approx(AutoGain.TARGET / 0.03) and auto.gain / g0 < 1.42   # 3 dB a second
 
 
 def test_too_quiet_is_set_by_a_faint_voice_and_clears_with_a_louder_one():
@@ -179,3 +179,41 @@ def test_watchdog_starts_the_voice_detector_afresh_and_logs_when_there_was_sound
     assert len(resets) == 4 and ch.take_restarts() == 2
     assert [r.message for r in caplog.records] == [          # one line for the stretch
         "no speech found in 10 s with 10 s of sound (highest speech probability 0.00): speech detector started afresh"]
+
+
+def _far_recording():
+    import shutil
+    import subprocess
+    from pathlib import Path
+    if not shutil.which("ffmpeg"):
+        pytest.skip("needs ffmpeg")
+    raw = subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-i",
+                          str(Path(__file__).parent / "data" / "ami-es2008a-array2-far.flac"), "-f", "f32le", "-"],
+                         capture_output=True, check=True).stdout
+    return np.frombuffer(raw, dtype=np.float32)
+
+
+def test_watchdog_keeps_the_real_voice_detector_hearing_after_a_long_loud_hum():
+    """The real detector on a long stream: 5 minutes of loud hum, then the real far-microphone minute. Without the
+    watchdog its state has drifted and it finds no speech in that minute."""
+    class NoWatchdog(Chunker):
+        IDLE_RESET_FRAMES = 10 ** 12
+
+    hum = (0.4 + 0.3 * np.sin(np.arange(300 * SR) * 2 * np.pi * 60 / SR)).astype(np.float32)
+    x = np.concatenate([hum, _far_recording()])
+    _, stuck = capture(x, NoWatchdog(VadCfg()))
+    _, heard = capture(x, Chunker(VadCfg()))
+    print(f"speech found after the hum: {stuck:.1f}s without the watchdog, {heard:.1f}s with it")
+    assert stuck < 2 and heard > 10
+
+
+def test_real_far_microphone_recording_is_heard():
+    """A minute of a real meeting from a microphone across the room, as recorded (about -55 dB): AMI Meeting Corpus,
+    ES2008a, Array2-01, 3:30-4:30 (CC BY 4.0, https://groups.inf.ed.ac.uk/ami/corpus/). Without the gain the voice
+    detector finds almost nothing in it."""
+    x = _far_recording()
+    _, without = capture(x, Chunker(VadCfg()), auto_gain=False)
+    w, got = capture(x, Chunker(VadCfg()))
+    print(f"speech found: {without:.1f}s without the gain, {got:.1f}s with it (gain x{w.auto.gain:.1f})")
+    assert np.abs(x).max() < 0.2 and w.auto.gain > 8   # quiet as recorded
+    assert without < 6 and got > 15 and got > 3 * without
