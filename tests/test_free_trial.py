@@ -158,6 +158,27 @@ def test_own_key_congregations_never_get_a_trial():
     assert db.balance(c["id"])["free_left_min"] == 30
 
 
+@pytest.mark.parametrize("how", ["operator", "code"])
+def test_trial_hours_stay_free_after_a_switch_to_own_key(how):
+    """Found in the 12/26 end-to-end walk: the switch cleared free_trial, and the ledger, worked out from it, billed
+    the trial's hours after the fact (a $20 top-up eaten, nothing left to refund, no start after a switch back)."""
+    db, c = new_db()
+    cid = c["id"]
+    meeting(db, cid, "m1", 10 * 60)                           # 10 of the 20 trial hours
+    db.add_credit(cid, "pi_20", 2000)
+    if how == "operator":
+        db.set_billing(cid, "own_key")
+    else:
+        db.redeem_code(db.create_code("own_key")["code"], cid)
+    assert db.congregation(cid)["billing"] == "own_key"
+    b = db.balance(cid)
+    assert b["balance_min"] == 240 and b["balance_usd"] == 20
+    assert db.unused_cents(db.credit_by_payment("pi_20")) == 2000    # the refund of the unused part: all of it
+    db.set_billing(cid, "credits")                            # back on credits: nothing owed, the same trial goes on
+    b = db.balance(cid)
+    assert b["can_start"] and b["balance_min"] == 240 and b["trial"]["used_min"] == 600 and b["trial"]["active"]
+
+
 def test_own_key_code_at_sign_up_means_no_trial(client, hear):
     hear.verify_email = False
     own = new_code(client, type="own_key")

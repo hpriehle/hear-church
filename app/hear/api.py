@@ -1054,7 +1054,7 @@ def billing_info(cong: dict[str, Any], request: Request | None = None) -> dict[s
     credits = cong["billing"] == "credits"
     hours = round(b["left_min"] / 60, 2)
     free_h, paid_h = round(b["free_left_min"] / 60, 2), round(b["balance_min"] / 60, 2)
-    owed = f"-${-b['balance_usd']:.2f}" if b["balance_usd"] < 0 else f"${b['balance_usd']:.2f}"
+    owed = f"-${-b['balance_usd']:.2f}" if b["balance_usd"] < 0 else f"${abs(b['balance_usd']):.2f}"
     t = b.get("trial")
     trial = ({"days_left": t["days_left"], "hours_left": t["hours_left"], "ends_at": t["ends_at"],
               "text": trial_text(t)} if credits and t and t["active"] else None)

@@ -96,6 +96,13 @@ def test_trial75_at_15_hours_then_ended_at_20(on):
     assert "has ended" in on.resend.sent[-1]["text"] and check() == []
 
 
+def test_no_trial_mail_once_on_its_own_key(on):
+    c, _ = make_cong(on)
+    meeting(on.db, c["id"], "m1", 15 * 60)                    # the trial started: the flag stays (db.set_billing)
+    on.db.set_billing(c["id"], "own_key")
+    assert check() == [] and on.resend.sent == []
+
+
 def test_ended_by_days_skips_the_75_mail(on):
     c, _ = make_cong(on)
     meeting(on.db, c["id"], "m1", 30)

@@ -41,7 +41,7 @@ def cutoff(db, store: bool = False) -> float:
 def due(db, cong: dict[str, Any], now: float) -> tuple[list[str], dict[str, Any] | None]:
     """The e-mails this congregation should get now and hasn't had, and its trial (db.balance's)."""
     t = db.balance(cong["id"], now)["trial"]
-    if t is None or not cong["email_verified"] or not cong["email"]:
+    if t is None or cong["billing"] != "credits" or not cong["email_verified"] or not cong["email"]:
         return [], t
     sent = db.trial_emails_sent(cong["id"])
     out = ["welcome"]

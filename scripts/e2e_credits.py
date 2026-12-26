@@ -96,6 +96,7 @@ def serve(port: int, home: Path) -> None:
     from app.config import Settings
     from app.hear import api as hear_api
     from app.hear.api import Hear
+    from app.hear import db as hear_db
     from app.hear.db import Database
     from app.hear.live import Live
     from app.hear.mail import Mailer
@@ -111,6 +112,7 @@ def serve(port: int, home: Path) -> None:
                                                           "public_url": f"http://127.0.0.1:{port}/"}})
     main.S.local_addrs = set()
     main.S.operator = Hub("operator")
+    hear_db.NEW_CONGREGATIONS_GET_TRIAL = False   # this script checks what comes after the free trial, like tests/conftest.py
     db = Database(home / "hearchurch.db")
     hear_api.H = Hear(db, Mailer(home / "outbox.log"), Live(db, main.S.settings.stream, grace_s=5),
                       geocoder=NoGeocoder(), verify_email=False)

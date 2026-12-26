@@ -24,7 +24,8 @@ Free trial (decided Nov 16): a congregation made from then on (`free_trial` = 1;
 TRIAL_DAYS free from the start of its first metered credit-billed meeting, up to TRIAL_SECONDS (20 language-hours),
 whichever ends first. Trial use is metered but costs nothing and doesn't touch the month's free hour or the credit;
 a meeting that starts in the trial and runs past the hours cap goes on, and its overflow is billed as usual (free
-hour, then credit). Own key and internal congregations never get one (switching to them ends the eligibility).
+hour, then credit). Own key and internal congregations never get one (switching to them ends the eligibility,
+unless the trial already started: its hours stay free, and what is left of it comes back with credits).
 """
 from __future__ import annotations
 
@@ -274,6 +275,11 @@ FREE_SECONDS = 3600            # per calendar month
 TRIAL_DAYS = 14
 TRIAL_SECONDS = 20 * 3600
 NEW_CONGREGATIONS_GET_TRIAL = True   # every new congregation does (the test suite turns this off outside its trial tests)
+# Leaving credits (own key, internal) ends the trial only if it hasn't started: once a credit-billed meeting was
+# metered the flag stays, because the ledger is worked out from it and hours used in the trial were promised free.
+_NO_TRIAL_UNLESS_STARTED = ("free_trial = CASE WHEN EXISTS (SELECT 1 FROM sessions s JOIN speech p ON p.session_id = s.id"
+                            " WHERE s.congregation_id = congregations.id AND s.billing = 'credits')"
+                            " THEN free_trial ELSE 0 END")
 # Before the bundles (Nov 8): $5 per language-hour. Top-ups bought then keep their minutes at this rate; a top-up of
 # an amount that is no bundle (by hand) is credited at it; and an overdrawn balance is valued at it in dollars.
 LEGACY_CENTS_PER_LANGUAGE_HOUR = 500
@@ -588,7 +594,7 @@ class Database:
         if mode not in BILLING_TYPES:
             raise ValueError(mode)
         if mode != "credits":   # own key and internal never get the free trial, also if switched back later
-            self._x("UPDATE congregations SET free_trial = 0 WHERE id = ?", (cid,))
+            self._x(f"UPDATE congregations SET {_NO_TRIAL_UNLESS_STARTED} WHERE id = ?", (cid,))
         return self._x("UPDATE congregations SET billing = ? WHERE id = ?", (mode, cid)).rowcount > 0
 
     def set_free_trial(self, cid: int, on: bool) -> bool:
@@ -904,8 +910,8 @@ class Database:
                                        (row["id"], cid)).fetchone()
                 if red is not None:
                     if row["type"] == "own_key":   # asked again (a retry): make sure the switch holds
-                        self._db.execute("UPDATE congregations SET billing = 'own_key', free_trial = 0 WHERE id = ?",
-                                         (cid,))
+                        self._db.execute("UPDATE congregations SET billing = 'own_key',"
+                                         f" {_NO_TRIAL_UNLESS_STARTED} WHERE id = ?", (cid,))
                     self._db.execute("COMMIT")
                     return {"code": self._code_dict(row), "redemption": dict(red), "already": True}
                 if not self._usable(row, cid, now):
@@ -919,8 +925,8 @@ class Database:
                                        " VALUES (?,?,?,?)", (row["id"], cid, now, status)).lastrowid
                 self._db.execute("UPDATE codes SET uses = uses + 1 WHERE id = ?", (row["id"],))
                 if row["type"] == "own_key":
-                    self._db.execute("UPDATE congregations SET billing = 'own_key', free_trial = 0 WHERE id = ?",
-                                     (cid,))
+                    self._db.execute("UPDATE congregations SET billing = 'own_key',"
+                                     f" {_NO_TRIAL_UNLESS_STARTED} WHERE id = ?", (cid,))
                 elif row["type"] == "free_hours":
                     self._db.execute("INSERT INTO credits (congregation_id, payment_id, cents, seconds, created_at)"
                                      " VALUES (?,?,0,?,?)", (cid, f"{CODE_CREDIT_PREFIX}{rid}", row["value"] * 3600, now))
@@ -1494,7 +1500,8 @@ $25 of the $50 bundle takes 5.5 of its 11 hours). Idempotent and
     def unused_cents(self, credit: dict[str, Any]) -> int:
         """What the unused part of a top-up is worth at its own rate: refunded on request (used hours are final)."""
         w = self._walk(credit["congregation_id"])
-        return max(0, round(w["unused"].get(credit["id"], 0.0) * w["rate"].get(credit["id"], 0.0)))
+        # whole cents, rounded down: a refund of "the unused part" never takes back more than is unused
+        return max(0, int(w["unused"].get(credit["id"], 0.0) * w["rate"].get(credit["id"], 0.0) + 1e-6))
 
     def balance(self, cid: int, now: float | None = None) -> dict[str, Any]:
         """Where a congregation stands, in language-minutes (and dollars for what was bought):

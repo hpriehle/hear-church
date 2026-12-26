@@ -89,6 +89,22 @@ def test_paid_time_comes_off_the_oldest_top_up_first_at_its_own_rate():
     assert db.unused_cents(db.credit_by_payment("pi_50")) == round(10 * 5000 / 11)
 
 
+def test_refunding_the_unused_part_never_overdraws():
+    """Found in the 12/26 end-to-end walk: 41 min unused is worth 341.7 cents; rounded up to 342, the refund took
+    back 41.04 min and left "Out of credit (balance $-0.00)"."""
+    db, c = cong_db()
+    cid = c["id"]
+    now = utc(2026, 11, 20)
+    db.add_credit(cid, "pi_20", 2000)                      # 4 h at $5/h
+    meeting(db, cid, "m1", 60 + 240 - 41, now - 3600)      # the free hour, then all but 41 min of the bundle
+    credit = db.credit_by_payment("pi_20")
+    cents = db.unused_cents(credit)
+    assert cents == 341
+    db.refund_credit("pi_20", cents)
+    b = db.balance(cid, now)
+    assert 0 <= b["balance_min"] < 0.2 and b["balance_usd"] >= 0
+
+
 def test_a_refund_takes_time_back_pro_rata_at_the_bundles_rate():
     db, c = cong_db()
     cid = c["id"]
