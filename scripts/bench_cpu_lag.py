@@ -161,6 +161,10 @@ async def run(a) -> list[dict]:
         from app.tts import engines
 
         engines.PIPER_CPU_THREADS = a.piper_threads
+    if a.retry_candidates is not None:
+        from app import stt as stt_mod
+
+        stt_mod.FW_CPU_BEST_OF = a.retry_candidates
     stt = Transcriber(settings.stt)
     started_on = stt._fw_wanted()
     if a.no_step_down:
@@ -230,6 +234,8 @@ def main() -> None:
     ap.add_argument("--stub-s", type=float, default=1.5, help="the stand-in translator's time per line")
     ap.add_argument("--piper-threads", type=int, help="threads per voice (0 = onnxruntime's default, as before "
                                                       "the fix; default: the engine's PIPER_CPU_THREADS)")
+    ap.add_argument("--retry-candidates", type=int, help="candidates when an unsure line is tried again (5 = as "
+                                                         "before the fix; default: the engine's FW_CPU_BEST_OF)")
     ap.add_argument("--no-voices", action="store_true", help="speech recognition alone: no translation languages")
     ap.add_argument("--state", type=Path, help="file that remembers a step-down between runs: the first run with "
                                                "it is a first launch, the next one starts on the smaller model "

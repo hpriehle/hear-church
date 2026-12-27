@@ -153,6 +153,10 @@ RTF_MIN_AUDIO_S = 2.0    # shorter chunks say little about speed
 # instead of repeating the slow first minute. The larger model gets one more try after this long, or in a new
 # version of the app.
 REMEMBER_S = 30 * 86400
+# A line Whisper is unsure of (noise, voices over each other) is tried again at a higher temperature, by default with
+# 5 candidates each time: on a CPU such a line then took 3 to 5 times the work and the lines after it fell 20 s and
+# more behind (docs/intel-lag.md). One candidate per retry there; an NVIDIA GPU keeps faster-whisper's 5.
+FW_CPU_BEST_OF = 1
 
 
 _CUDA: bool | None = None   # faster-whisper on an NVIDIA GPU: None = not checked yet
@@ -407,6 +411,7 @@ class Transcriber:
             seg_iter, _info = self._fw_model.transcribe(
                 audio, language=language, initial_prompt=prompt or None,
                 condition_on_previous_text=False, beam_size=1, temperature=[0.0, 0.2, 0.4],
+                best_of=5 if _cuda_usable() else FW_CPU_BEST_OF,
                 vad_filter=False,
             )
             segs = [{"text": s.text, "no_speech_prob": s.no_speech_prob, "avg_logprob": s.avg_logprob,

@@ -621,6 +621,26 @@ def test_remembered_step_down_is_cpu_only(monkeypatch):
     assert g._fw_wanted() == "base" and not config.OVERRIDES_PATH.exists()
 
 
+def test_cpu_retries_an_unsure_line_with_one_candidate(monkeypatch):
+    from app import stt
+    from app.config import SttCfg
+    from app.stt import Transcriber
+
+    class Model:
+        def transcribe(self, audio, **kw):
+            self.kw = kw
+            return iter([]), None
+
+    t = Transcriber(SttCfg(engine="faster-whisper", faster_whisper_model="small", language="ru"))
+    t._fw_model, t._fw_name = Model(), "small"
+    monkeypatch.setattr(stt, "_CUDA", False)
+    t._transcribe_raw(np.zeros(16000, dtype=np.float32), None)
+    assert t._fw_model.kw["best_of"] == 1 and t._fw_model.kw["temperature"] == [0.0, 0.2, 0.4]   # retries stay
+    monkeypatch.setattr(stt, "_CUDA", True)                    # NVIDIA GPU: as before
+    t._transcribe_raw(np.zeros(16000, dtype=np.float32), None)
+    assert t._fw_model.kw["best_of"] == 5
+
+
 def test_fast_cpu_or_short_chunks_keep_the_model(monkeypatch):
     from app.config import SttCfg
     from app.stt import Transcriber
