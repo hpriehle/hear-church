@@ -562,6 +562,65 @@ def test_mixed_speaker_meeting_steps_down_to_the_multilingual_model():
     assert t._fw_wanted() == "base.en"
 
 
+def test_step_down_is_remembered_for_the_next_launch_with_a_way_back(monkeypatch):
+    from app import config, stt
+    from app.config import SttCfg, load_settings
+    from app.stt import Transcriber
+
+    monkeypatch.setattr(Transcriber, "_on_disk", staticmethod(lambda name: True))
+    monkeypatch.setattr(stt, "_CUDA", False)
+    monkeypatch.setenv("HEARCHURCH_APP_VERSION", "0.3.0")
+    cfg = dict(engine="faster-whisper", faster_whisper_model="small", language="ru")
+    saved = lambda: load_settings(config.OVERRIDES_PATH.with_name("no-config.toml")).stt.stepped   # noqa: E731
+
+    t = Transcriber(SttCfg(**cfg))
+    assert t._fw_wanted() == "small" and not saved()      # a first launch: nothing remembered
+    for _ in range(6):
+        t._measure(6.0, 9.0)
+    r = saved()                                           # remembered in the overrides file: model, when, speed
+    assert r["model"] == "base" and r["from"] == "small" and r["rtf"] == 1.5 and r["app"] == "0.3.0"
+    assert abs(r["at"] - time.time()) < 60
+
+    nxt = Transcriber(SttCfg(**cfg, stepped=r))           # the next launch starts on base, without a warning
+    assert nxt._fw_wanted() == "base" and not nxt.stepped_down
+    assert Transcriber(SttCfg(**{**cfg, "faster_whisper_model": "small.en", "language": "en"},
+                              stepped=r))._fw_wanted() == "base.en"
+
+    # the way back: small gets another try after 30 days, in a new version of the app, or as another model
+    assert Transcriber(SttCfg(**cfg, stepped={**r, "at": r["at"] - 31 * 86400}))._fw_wanted() == "small"
+    assert Transcriber(SttCfg(**cfg, stepped={**r, "at": r["at"] - 29 * 86400}))._fw_wanted() == "base"
+    monkeypatch.setenv("HEARCHURCH_APP_VERSION", "0.3.1")
+    assert Transcriber(SttCfg(**cfg, stepped=r))._fw_wanted() == "small"
+    monkeypatch.setenv("HEARCHURCH_APP_VERSION", "0.3.0")
+    assert Transcriber(SttCfg(**{**cfg, "faster_whisper_model": "medium"}, stepped=r))._fw_wanted() == "medium"
+    assert Transcriber(SttCfg(**cfg, stepped={"model": "tiny"}))._fw_wanted() == "small"   # not ours: ignored
+
+
+def test_remembered_step_down_is_cpu_only(monkeypatch):
+    from app import config, stt
+    from app.config import SttCfg
+    from app.stt import Transcriber
+
+    monkeypatch.setattr(Transcriber, "_on_disk", staticmethod(lambda name: True))
+    r = {"model": "base", "from": "small", "at": time.time(), "rtf": 1.5, "app": ""}
+    monkeypatch.delenv("HEARCHURCH_APP_VERSION", raising=False)
+    monkeypatch.setattr(stt, "_CUDA", False)
+    assert Transcriber(SttCfg(engine="faster-whisper", faster_whisper_model="small", stepped=r))._step == 1
+
+    m = Transcriber(SttCfg(engine="mlx", language="ru", stepped=r))     # Apple Silicon: not applied, never written
+    assert m._step == 0
+    for _ in range(8):
+        m._measure(6.0, 9.0)
+    assert not config.OVERRIDES_PATH.exists()
+
+    monkeypatch.setattr(stt, "_CUDA", True)                             # NVIDIA GPU: not applied, never written
+    g = Transcriber(SttCfg(engine="faster-whisper", faster_whisper_model="small", language="ru", stepped=r))
+    assert g._step == 0 and g._fw_wanted() == "small"
+    for _ in range(6):
+        g._measure(6.0, 9.0)
+    assert g._fw_wanted() == "base" and not config.OVERRIDES_PATH.exists()
+
+
 def test_fast_cpu_or_short_chunks_keep_the_model(monkeypatch):
     from app.config import SttCfg
     from app.stt import Transcriber

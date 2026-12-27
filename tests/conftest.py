@@ -20,3 +20,11 @@ def _no_trial_emails(monkeypatch):
     """Trial e-mails (app/hear/trial_emails.py) never go out from tests, whatever the shell has set."""
     monkeypatch.delenv("HC_TRIAL_EMAILS", raising=False)
     monkeypatch.delenv("HC_DEMO", raising=False)   # nor does the demo congregation start (app/hear/demo.py)
+
+
+@pytest.fixture(autouse=True)
+def _own_overrides_file(tmp_path, monkeypatch):
+    """Tests never read or write this box's own settings file (the engine saves a model step-down there)."""
+    from app import config
+
+    monkeypatch.setattr(config, "OVERRIDES_PATH", tmp_path / "overrides.json")

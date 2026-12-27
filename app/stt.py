@@ -13,7 +13,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from .config import SttCfg
+from .config import SttCfg, save_override
 
 log = logging.getLogger("stt")
 
@@ -149,6 +149,10 @@ STEP_DOWN_WAIT_S = 4.0
 RTF_WINDOW = 8           # judged on the last this many chunks (one slow chunk alone never steps down)
 RTF_MIN_CHUNKS = 6       # chunks measured on a model before it can be judged too slow
 RTF_MIN_AUDIO_S = 2.0    # shorter chunks say little about speed
+# A step-down is remembered (SttCfg.stepped, in the overrides file), so the next launch starts on the smaller model
+# instead of repeating the slow first minute. The larger model gets one more try after this long, or in a new
+# version of the app.
+REMEMBER_S = 30 * 86400
 
 
 _CUDA: bool | None = None   # faster-whisper on an NVIDIA GPU: None = not checked yet
@@ -182,7 +186,7 @@ class Transcriber:
         self.wait = 0.0            # median seconds a line waited for its turn, last RTF_WINDOW chunks (faster-whisper)
         self._recent: deque[tuple[float, float, float]] = deque(maxlen=RTF_WINDOW)   # (speech s, work s, waited s)
         self._next_wait = 0.0      # how long the chunk about to be recognised waited in the queue (note_wait)
-        self._step = 0             # sizes stepped down from cfg.faster_whisper_model (kept while the app runs)
+        self._step = self._remembered_step()   # sizes stepped down from cfg.faster_whisper_model
         self.stepped_down = ""     # what the operator is told when it happened
         self.events: list[str] = []   # step-downs and background downloads, for the meeting report
         self._fetch_at: dict[str, float] = {}   # smaller models being fetched in the background: when it started
@@ -206,6 +210,23 @@ class Transcriber:
         self.load_s = time.monotonic() - t0
         self.ready = True
         log.info("STT ready (%s) in %.1fs", self.engine, self.load_s)
+
+    def _remembered_step(self) -> int:
+        """Sizes to start below cfg.faster_whisper_model: what this CPU stepped down to last time, while that is
+        under REMEMBER_S old and from this version of the app. Never on Apple Silicon or an NVIDIA GPU."""
+        r = self.cfg.stepped
+        size = self.cfg.faster_whisper_model.removesuffix(".en")
+        try:
+            if (self.engine != "faster-whisper" or r["from"] != size
+                    or r["app"] != os.environ.get("HEARCHURCH_APP_VERSION", "")
+                    or not 0 <= time.time() - r["at"] < REMEMBER_S or _cuda_usable()):
+                return 0
+            step = max(0, FW_LADDER.index(r["model"]) - FW_LADDER.index(size))
+        except (KeyError, TypeError, ValueError):   # nothing remembered, or not in the form this version writes
+            return 0
+        log.info("speech recognition starts on %s: %s was too slow on this computer last time (%s s of work per "
+                 "second of speech)", r["model"], size, r.get("rtf"))
+        return step
 
     def _fw_wanted(self) -> str:
         """The faster-whisper model for the speaker languages: "small.en" becomes "small" unless only English is
@@ -256,6 +277,13 @@ class Transcriber:
             why = f"lines waited {self.wait:.1f}s for their turn, at {self.rtf:.2f}s per second of speech"
         log.warning(self.stepped_down)
         self.events.append(f"model {before} → {after} ({why})")
+        if not _cuda_usable():   # remembered for the next launch (_remembered_step)
+            try:
+                save_override("stt", {"stepped": {
+                    "model": after.removesuffix(".en"), "from": before.removesuffix(".en"), "at": time.time(),
+                    "rtf": round(self.rtf, 2), "app": os.environ.get("HEARCHURCH_APP_VERSION", "")}})
+            except OSError as e:
+                log.warning("couldn't remember the step-down: %s", e)
         self._recent.clear()   # judge the new model on its own speed (it loads at the next chunk)
 
     @staticmethod

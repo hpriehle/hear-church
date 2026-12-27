@@ -9,6 +9,9 @@ length in the target language. No paid API is called.
 
   uv run --extra linux python scripts/bench_cpu_lag.py samples/dubrovsky_01.mp3 --minutes 10
 
+With --state FILE the step-down is remembered in FILE as the app remembers it: run the same command twice to
+compare a first launch with the next one.
+
 Prints, per minute of the recording, how many seconds behind the speaker a line was recognised (its text ready:
 the "lag" of the hub's meeting health reports) and HEARD (its voice starts playing, the slowest language). A
 missing audio file is downloaded first (a Russian LibriVox reading, public domain, about 8 MB), and so are missing
@@ -22,6 +25,7 @@ import hashlib
 import os
 import statistics
 import sys
+import tempfile
 import time
 import urllib.request
 from pathlib import Path
@@ -137,13 +141,17 @@ async def add_channels(p, settings, stub_s: float) -> None:
 
 
 async def run(a) -> list[dict]:
-    from app.config import MeetingCfg, Settings, SttCfg
+    from app import config
+    from app.config import MeetingCfg, Settings, SttCfg, load_settings
     from app.pipeline import Pipeline
     from app.stt import Transcriber
 
     # What mac/build.sh writes for Intel: faster-whisper with the multilingual "small" model, French on. A speaker
     # who isn't speaking English also gets English (meeting.auto_en).
-    settings = Settings(stt=SttCfg(engine="faster-whisper", faster_whisper_model=a.model),
+    # The engine remembers a step-down in its overrides file: --state stands in for it (never this box's own).
+    config.OVERRIDES_PATH = a.state or Path(tempfile.mkdtemp()) / "overrides.json"
+    stepped = load_settings(config.OVERRIDES_PATH.with_name("no-config.toml")).stt.stepped
+    settings = Settings(stt=SttCfg(engine="faster-whisper", faster_whisper_model=a.model, stepped=stepped),
                         meeting=MeetingCfg(speakers=[a.lang]), languages=["fr"])
     if a.no_voices:
         settings.meeting.targets = []
@@ -154,6 +162,7 @@ async def run(a) -> list[dict]:
 
         engines.PIPER_CPU_THREADS = a.piper_threads
     stt = Transcriber(settings.stt)
+    started_on = stt._fw_wanted()
     if a.no_step_down:
         stt._measure = lambda *_: None
     p = Pipeline(settings, {}, type("Operator", (), {"publish": lambda self, msg: None})(), stt)
@@ -200,9 +209,9 @@ async def run(a) -> list[dict]:
           f"speed at the end: {stt.rtf:.2f} s of work per second of speech; events: {'; '.join(stt.events) or 'none'}")
     if hasattr(os, "getloadavg"):   # other work on the box slows every number above
         print("load average at the end (1, 5, 15 min): %.1f %.1f %.1f on %d cores" % (*os.getloadavg(), os.cpu_count()))
-    # Every launch starts on --model: the first minute is the time it takes to notice a slow CPU and step down.
+    # A first launch starts on --model: the first minute is the time it takes to notice a slow CPU and step down.
     for what, key in [("recognised", "max")] + ([] if a.no_voices else [("heard", "heard_max")]):
-        print(f"{what}, minute 1 (starts on {a.model}): " + verdict(rows[:1], a.limit, key))
+        print(f"{what}, minute 1 (starts on {started_on}{", remembered" if started_on != a.model else ""}): " + verdict(rows[:1], a.limit, key))
         if a.minutes > 1:
             print(f"{what}, minutes 2-{a.minutes}: " + verdict(rows[1:], a.limit, key))
     return rows
@@ -222,6 +231,9 @@ def main() -> None:
     ap.add_argument("--piper-threads", type=int, help="threads per voice (0 = onnxruntime's default, as before "
                                                       "the fix; default: the engine's PIPER_CPU_THREADS)")
     ap.add_argument("--no-voices", action="store_true", help="speech recognition alone: no translation languages")
+    ap.add_argument("--state", type=Path, help="file that remembers a step-down between runs: the first run with "
+                                               "it is a first launch, the next one starts on the smaller model "
+                                               "(default: none, every run is a first launch)")
     ap.add_argument("--limit", type=float, default=10.0, help="seconds behind that still counts as bounded")
     a = ap.parse_args()
     # Before anything loads: the recogniser's thread pool reads this, and the whole run stays on that many cores.
