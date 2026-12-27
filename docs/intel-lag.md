@@ -163,7 +163,9 @@ caption a listener got 20 s late: the last caption of such a window was over 20 
   and see "The voice does not show". Whether one thread per voice helps this Mac shows in a run with that build
   as a lower `asr_rtf` in ordinary windows (now 0.32 to 0.47 on `base`).
 - **(c) Anything else: 27 windows.**
-  - **26: a line Whisper was unsure of.** Cause found and fixed, below.
+  - **26: recognition itself was slow** (median `asr_rtf` 0.87, against 0.45 in the windows under 20 s). 25 of them have a line that ended
+    with no text; the 26th (Nov 29, minute 30.6, 2 lines skipped) has none, the window before it had one. Likely
+    cause, not measured in Riga: retries of lines Whisper is unsure of. The fix for that is below.
   - **1: the 76.7 s** (Nov 22, minute 62). It follows a 23-minute hole in the reports (there are two such holes
     in that meeting); in the window before it 3 lines were waiting while the engine used 56 % CPU. So the
     recogniser was not slow, it was not running. The reports cannot say why (the Mac asleep, the microphone or
