@@ -78,7 +78,7 @@ input[type=checkbox], input[type=radio] { accent-color: var(--gold-deep); width:
   background: var(--paper); color: var(--ink); border-radius: .6rem; box-shadow: 0 .6rem 1.4rem rgb(0 0 0 / .35); }
 .suggest li { padding: .45rem .8rem; cursor: pointer; }
 .suggest li[aria-selected=true], .suggest li:hover { background: #ead9b0; }
-.map { height: 16rem; max-width: 40rem; border-radius: .8rem; margin-top: .8rem; border: 1px solid var(--line); }
+.map { height: 16rem; max-width: 40rem; border-radius: .8rem; margin-top: .8rem; border: 1px solid var(--line); isolation: isolate; }  /* keeps Leaflet's controls under the open suggestions */
 .attrib { font-size: .85rem; color: var(--quiet); margin: .35rem 0 0; }
 .attrib a { color: inherit; }
 
@@ -98,11 +98,13 @@ table { border-collapse: collapse; width: 100%; font-size: 1rem; }
 th, td { text-align: left; padding: .45rem .6rem .45rem 0; border-bottom: 1px solid var(--line); vertical-align: top; }
 th { color: var(--quiet); font-weight: 400; }
 #payments td:nth-child(3) { white-space: nowrap; }
+@media (max-width: 30rem) { #payments { font-size: .85rem; } #payments td, #payments th { padding-right: .35rem; } #payments td:first-child { white-space: nowrap; } }
 ul.plain { list-style: none; margin: 0; padding: 0; }
 ul.plain li { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1rem; padding: .55rem 0; border-bottom: 1px solid var(--line); }
-ul.plain li .grow { flex: 1 1 12rem; }
+ul.plain li .grow { flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere; }
 .tag { font-size: .85rem; color: var(--ink); background: var(--gold); border-radius: .4rem; padding: .05rem .45rem; }
 .pair { font: 600 2rem var(--serif); letter-spacing: .12em; color: var(--gold); }
 dialog { border: 1px solid var(--line); border-radius: 1rem; background: var(--cloth-deep); color: var(--paper); padding: 1.4rem 1.6rem; max-width: 28rem; }
 dialog::backdrop { background: rgb(0 0 0 / .55); }
+dialog p { overflow-wrap: anywhere; }
 dialog .row { justify-content: flex-end; margin-top: 1.2rem; }
