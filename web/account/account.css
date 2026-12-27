@@ -60,6 +60,7 @@ fieldset { border: 1px solid var(--line); border-radius: 1rem; padding: 1.1rem 1
 legend { font: 600 1.35rem var(--serif); padding: 0 .4rem; }
 label { display: block; margin: .8rem 0 .3rem; }
 label.inline { display: inline-flex; align-items: center; gap: .45rem; margin: .4rem 1.2rem .4rem 0; }
+label[for="auto-usd"] { flex-wrap: wrap; }  /* phone: the bundle picker goes under its label, not off the card */
 input[type=text], input[type=email], input[type=time], input:not([type]), select {
   font: 400 1.1rem var(--sans); color: var(--ink); background: var(--paper); border: 1px solid var(--line);
   border-radius: .6rem; padding: .55rem .7rem; width: 100%; max-width: 28rem; }
@@ -81,7 +82,7 @@ input[type=checkbox], input[type=radio] { accent-color: var(--gold-deep); width:
 .attrib { font-size: .85rem; color: var(--quiet); margin: .35rem 0 0; }
 .attrib a { color: inherit; }
 
-.account { display: grid; gap: 2rem; grid-template-columns: 1fr; }
+.account { display: grid; gap: 2rem; grid-template-columns: minmax(0, 1fr); }
 @media (min-width: 52rem) { .account { grid-template-columns: 13rem 1fr; } .side { position: sticky; top: 1rem; align-self: start; } }
 .side nav { display: flex; flex-direction: column; gap: .35rem; }
 .side nav a { color: var(--quiet); text-decoration: none; padding: .3rem .6rem; border-radius: .5rem; }
@@ -96,6 +97,7 @@ section.card { border: 1px solid var(--line); border-radius: 1rem; padding: 1.25
 table { border-collapse: collapse; width: 100%; font-size: 1rem; }
 th, td { text-align: left; padding: .45rem .6rem .45rem 0; border-bottom: 1px solid var(--line); vertical-align: top; }
 th { color: var(--quiet); font-weight: 400; }
+#payments td:nth-child(3) { white-space: nowrap; }
 ul.plain { list-style: none; margin: 0; padding: 0; }
 ul.plain li { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1rem; padding: .55rem 0; border-bottom: 1px solid var(--line); }
 ul.plain li .grow { flex: 1 1 12rem; }
