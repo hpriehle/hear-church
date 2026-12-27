@@ -41,7 +41,7 @@ h1, h2, h3 { font-family: var(--serif); font-weight: 600; text-wrap: balance; }
 h1 { font-size: clamp(2.2rem, 5vw, 3.4rem); line-height: 1.08; margin: 1rem 0 .8rem; }
 h2 { font-size: clamp(1.5rem, 2.6vw, 2rem); line-height: 1.15; margin: 0 0 .9rem; }
 h3 { font-size: 1.25rem; margin: 1.4rem 0 .5rem; }
-.lede { font-size: 1.3rem; line-height: 1.45; }
+.lede { font-size: 1.3rem; line-height: 1.45; overflow-wrap: anywhere; }
 .quiet { color: var(--quiet); }
 .small { font-size: .95rem; }
 
