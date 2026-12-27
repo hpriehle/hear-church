@@ -109,6 +109,27 @@ def list_voices(lang: str = "fr") -> list[dict]:
     return list_piper_voices(lang)
 
 
+# Where speech recognition runs on the CPU (Intel Macs, Windows PCs), each voice gets this many threads instead of
+# onnxruntime's default of one per core: with a pool per voice, their busy-waiting threads took the cores from
+# recognition and lines were heard 20 s late (docs/intel-lag.md). 0 = onnxruntime's default.
+PIPER_CPU_THREADS = 1
+
+
+def _share_cpu(voice, path: str) -> None:
+    """Reload a Piper voice's model on PIPER_CPU_THREADS threads. Apple Silicon and PCs with an NVIDIA GPU
+    (recognition on the GPU) keep onnxruntime's default."""
+    from ..stt import _cuda_usable, resolve_engine
+
+    if not PIPER_CPU_THREADS or resolve_engine("auto") != "faster-whisper" or _cuda_usable():
+        return
+    import onnxruntime
+
+    opts = onnxruntime.SessionOptions()
+    opts.intra_op_num_threads = PIPER_CPU_THREADS
+    opts.inter_op_num_threads = 1
+    voice.session = onnxruntime.InferenceSession(path, sess_options=opts, providers=["CPUExecutionProvider"])
+
+
 class PiperTts:
     """Piper running in-process: the voice model is loaded once, a sentence takes ~0.1–0.2 s."""
 
@@ -135,6 +156,7 @@ class PiperTts:
 
                 activate_libs()
             _PIPER_LOADED[path] = PiperVoice.load(path, download_dir=PIPER_DIR)
+            _share_cpu(_PIPER_LOADED[path], path)
         self._pv = _PIPER_LOADED[path]
         self._lock = threading.Lock()
 
