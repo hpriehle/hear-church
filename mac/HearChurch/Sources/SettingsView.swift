@@ -1245,6 +1245,7 @@ private struct BillingSettings: View {
                 if Task.isCancelled { return }
                 await model.refreshBilling()
                 if model.billing != before {
+                    if note?.hasSuffix("within a minute.") == true { note = nil }   // it arrived: nothing left to wait for
                     await load()
                     return
                 }

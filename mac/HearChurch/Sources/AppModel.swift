@@ -321,6 +321,17 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Setup's Languages step is showing: the preselected languages download too ("Every language you choose
+    /// downloads now"), and resume at the next launch. The engine starts only what is missing and not already running.
+    func languagesStepShown() {
+        if !profile.languagesPicked {
+            profile.languagesPicked = true
+            profile.save()
+        }
+        guard engine.state == .running else { return }   // engineStarted() starts them when it comes up
+        Task { await engine.download(neededDownloads) }
+    }
+
     private func pushMeeting() async {
         if let e = await engine.set(["meeting": ["speakers": profile.speakers, "targets": profile.targets]]) { message = e }
     }
@@ -355,13 +366,18 @@ final class AppModel: ObservableObject {
 
     private static let englishKey = "EnglishDownloadedOnce"
 
-    /// English is downloaded once, at the first launch (it's in almost every meeting). Removed later, it stays removed.
+    /// English is downloaded once, from the first launch (it's in almost every meeting), with speech recognition.
+    /// The flag is set when English is on disk, so a download cut short resumes at the next launch. Removed later,
+    /// it stays removed.
     private func downloadEnglishOnce() async {
         guard !UserDefaults.standard.bool(forKey: Self.englishKey) else { return }
         await engine.refreshPackages()
         guard !engine.packages.isEmpty else { return }   // the engine doesn't know its packages yet: next start
-        UserDefaults.standard.set(true, forKey: Self.englishKey)
-        if package("en")?.state != "ready" { await engine.download(["en"]) }
+        if package("en")?.state == "ready" {
+            UserDefaults.standard.set(true, forKey: Self.englishKey)
+        } else {
+            await engine.download(["en"])
+        }
     }
 
     private var lastEngineMeeting: EngineStatus.Meeting?
@@ -401,6 +417,7 @@ final class AppModel: ObservableObject {
         }
         let r = await engine.post("api/packages/remove", ["language": code])
         guard r.ok else { return r.message.isEmpty ? "Could not remove it." : r.message }
+        if code == "en" { UserDefaults.standard.set(true, forKey: Self.englishKey) }   // removed: not fetched again
         if (spoken && isOn(code, .speaker)) || isOn(code, .target) {
             setMeeting(speakers: spoken ? profile.speakers.filter { $0 != code } : profile.speakers,
                        targets: profile.targets.filter { $0 != code })

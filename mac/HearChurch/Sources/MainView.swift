@@ -916,7 +916,7 @@ struct DownloadBar: View {
                         Spacer()
                         Button("Try again") { Task { await model.engine.download(model.neededDownloads) } }.controlSize(.small)
                     } else {
-                        Text("Downloading \(active.map { $0.name.lowercased() }.joined(separator: " and "))")
+                        Text("Downloading \(active.map { $0.id == "speech" ? $0.name.lowercased() : $0.name }.joined(separator: " and "))")
                         Spacer()
                         Text("\(Format.size(done)) of \(Format.size(total))").monospacedDigit().foregroundStyle(.secondary)
                     }

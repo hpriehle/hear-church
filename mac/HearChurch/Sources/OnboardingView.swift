@@ -311,10 +311,13 @@ struct PackageBadge: View {
 }
 
 private struct LanguagesStep: View {
+    @EnvironmentObject var model: AppModel
+
     var body: some View {
         StepTitle(title: "Languages",
                   subtitle: "Choose the languages people speak at the microphone, and the languages listeners can choose. Every language you choose downloads now: keep going while it does. You can add or remove languages later in Settings.")
         LanguageSelector(showTitle: false, everyLanguage: true)
+            .task(id: model.engine.state) { model.languagesStepShown() }   // now, and again once the engine is up
         Divider()
         SpeechPackageRow()
     }
