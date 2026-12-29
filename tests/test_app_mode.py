@@ -2,6 +2,7 @@
 import asyncio
 import subprocess
 import sys
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -169,16 +170,55 @@ async def test_packages_follow_the_languages(monkeypatch, tmp_path):
     assert [x["id"] for x in await p.status(["fr"])] == ["speech", "fr"]
 
 
-def test_download_progress_counts_real_files_once(tmp_path):
+async def test_download_progress_counts_bytes_as_they_arrive(tmp_path, monkeypatch):
+    """hf-xet keeps what it receives in memory and writes it late, and finished files sit in a store shared by all
+    repos: the count follows the bytes received, on top of the files that were already complete."""
     from app import packages
 
-    (tmp_path / "blobs").mkdir()
-    (tmp_path / "blobs" / "abc.incomplete").write_bytes(b"x" * 1000)
-    (tmp_path / "snapshots").mkdir()
-    (tmp_path / "snapshots" / "w").symlink_to(tmp_path / "blobs" / "abc.incomplete")
-    assert packages._bytes_in(tmp_path) == 1000
-    pkg = packages.Package("x", "X", size_mb=100, state="downloading", done_bytes=500_000_000)
-    assert pkg.public()["done_mb"] == 99.0                     # never shows 100% before it is ready
+    monkeypatch.setattr("huggingface_hub.constants.HF_HUB_CACHE", str(tmp_path))
+    monkeypatch.setattr(packages, "_hf_cached", lambda repo, only=(): False)
+    repo = packages._hf_dir("org/speech")
+    for d in (repo / "blobs", repo / "snapshots" / "rev", tmp_path / "blobs"):
+        d.mkdir(parents=True)
+    (tmp_path / "blobs" / "store").write_bytes(b"x" * 2_000_000)                # complete, in the shared store
+    (repo / "blobs" / "etag").symlink_to(tmp_path / "blobs" / "store")
+    (repo / "snapshots" / "rev" / "vocab").symlink_to(repo / "blobs" / "etag")
+    (repo / "blobs" / "big.1234.incomplete").write_bytes(b"x" * 5_000_000)      # cut short earlier: starts over
+    bars, step, go_on = {}, asyncio.Event(), threading.Event()
+    loop = asyncio.get_running_loop()
+
+    def fake_snapshot(repo, tqdm_class=None, **kw):
+        if tqdm_class:
+            bars[repo] = [tqdm_class(total=0, unit="B", disable=True) for _ in range(2)]
+            tqdm_class(total=4, disable=True).update(1)                         # counts files, not bytes
+        if len(bars) == 2 or not tqdm_class:
+            loop.call_soon_threadsafe(step.set)
+        assert go_on.wait(10)
+
+    monkeypatch.setattr("huggingface_hub.snapshot_download", fake_snapshot)
+    p = packages.Packages("org/speech")
+    p.items = {c: packages.Package(c, c, size_mb=100, state="missing", hf_repos=(r,))
+               for c, r in (("speech", "org/speech"), ("fr", "org/other"))}
+
+    async def done():
+        return [x["done_mb"] for x in await p.status(["fr"])]
+
+    p.download_missing(["fr"])
+    try:
+        await asyncio.wait_for(step.wait(), 10)
+        assert await done() == [2.0, 0.0]
+        received, written = bars["org/speech"]
+        received.update(30_000_000)
+        assert await done() == [32.0, 0.0]                                      # nothing written yet
+        written.update(20_000_000)
+        bars["org/other"][0].update(7_000_000)
+        assert await done() == [32.0, 7.0]                                      # each counts its own bytes, once
+        received.update(500_000_000)
+        assert await done() == [99.0, 7.0]                                      # never 100% before it is ready
+    finally:
+        go_on.set()
+    await asyncio.gather(*(x.task for x in p.items.values()))
+    assert [x.state for x in p.items.values()] == ["ready", "ready"]
 
 
 def test_local_sharing_lets_in_only_this_meetings_key(monkeypatch):

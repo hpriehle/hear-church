@@ -125,6 +125,8 @@ class Package:
     state: str = "unknown"       # "ready" | "missing" | "downloading" | "failed"
     error: str = ""
     done_bytes: int = 0
+    hf_had: int = 0              # bytes of hf_repos complete on disk when this download started
+    hf_bars: list[list[Any]] = field(default_factory=list, repr=False)   # per repo: its progress bars, counting bytes
     task: asyncio.Task | None = field(default=None, repr=False)
 
     def public(self) -> dict[str, Any]:
@@ -150,18 +152,35 @@ def _hf_dir(repo: str) -> Path:
     return Path(HF_HUB_CACHE) / ("models--" + repo.replace("/", "--"))
 
 
-def _bytes_in(path: Path) -> int:
-    """Bytes of the real files under a folder (links not followed, so nothing counts twice)."""
-    total = 0
-    for root, _dirs, files in os.walk(path):
-        for f in files:
-            p = os.path.join(root, f)
-            if not os.path.islink(p):
-                try:
-                    total += os.path.getsize(p)
-                except OSError:
-                    pass
-    return total
+def _bytes_complete(repo: str) -> int:
+    """Bytes of a repo's finished files. The links are followed: the big files sit in a store all repos share
+    (hub/blobs). A download cut short leaves an .incomplete file that is never used again: not counted."""
+    files = {os.path.realpath(os.path.join(root, f))
+             for root, _dirs, names in os.walk(_hf_dir(repo) / "snapshots") for f in names}
+    return sum(os.path.getsize(f) for f in files if os.path.exists(f))
+
+
+def _hf_download(p: Package, repo: str, only: tuple[str, ...] = ()) -> None:
+    """Download a repo, counting its bytes as they arrive: the file on disk lags far behind, because hf-xet keeps
+    what it receives in memory and writes it in order, in big blocks."""
+    from huggingface_hub import snapshot_download
+    from huggingface_hub.utils import tqdm
+
+    bars: list[Any] = []
+    p.hf_bars.append(bars)
+
+    class Bar(tqdm):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            self.got = 0   # not tqdm's own n, which stands still when no bar is shown (no terminal)
+            if kwargs.get("unit") == "B":   # bytes received and bytes written; the third bar counts files
+                bars.append(self)
+            super().__init__(*args, **kwargs)
+
+        def update(self, n: float | None = 1) -> bool | None:
+            self.got += n or 0
+            return super().update(n)
+
+    snapshot_download(repo, allow_patterns=list(only) or None, tqdm_class=Bar)
 
 
 def _piper_files(voice: str) -> list[tuple[str, Path]]:
@@ -239,7 +258,7 @@ class Packages:
     async def status(self, languages: list[str]) -> list[dict[str, Any]]:
         for p in self.wanted(languages):
             if p.state == "downloading":
-                p.done_bytes = await asyncio.to_thread(self._done_bytes, p)
+                p.done_bytes = max(p.done_bytes, await asyncio.to_thread(self._done_bytes, p))
             else:
                 p.state = "ready" if await asyncio.to_thread(self._present, p) else ("failed" if p.error else "missing")
         return [p.public() for p in self.wanted(languages)]
@@ -260,7 +279,7 @@ class Packages:
 
     @staticmethod
     def _done_bytes(p: Package) -> int:
-        n = sum(_bytes_in(_hf_dir(r)) for r in p.hf_repos + p.hf_extra)
+        n = p.hf_had + sum(max((b.got for b in bars), default=0) for bars in p.hf_bars)
         if p.model:
             archive = wolof_asr.MODELS_DIR / f'{p.model["id"]}.tar.gz'
             part = archive.with_name(archive.name + ".part")
@@ -328,9 +347,9 @@ class Packages:
                 p.task = asyncio.create_task(self._download(p))
 
     async def _download(self, p: Package) -> None:
-        from huggingface_hub import snapshot_download
-
         try:
+            p.hf_bars = []
+            p.hf_had = await asyncio.to_thread(lambda: sum(map(_bytes_complete, p.hf_repos + p.hf_extra)))
             if p.model:
                 archive = wolof_asr.MODELS_DIR / f'{p.model["id"]}.tar.gz'
                 await _fetch(p.model["url"], archive)
@@ -342,10 +361,10 @@ class Packages:
                         await _fetch(p.libs["url"], archive)
                         await asyncio.to_thread(_unpack_libs, archive, p.libs)
             for repo in p.hf_repos:
-                await asyncio.to_thread(snapshot_download, repo, allow_patterns=list(p.hf_only) or None)
+                await asyncio.to_thread(_hf_download, p, repo, p.hf_only)
             for repo in p.hf_extra:
                 try:
-                    await asyncio.to_thread(snapshot_download, repo)
+                    await asyncio.to_thread(_hf_download, p, repo)
                 except Exception as e:   # optional: the package is ready without it
                     log.warning("optional %s of %s not downloaded: %s", repo, p.name, e)
             if p.g2pw and not (G2PW_DIR / "g2pw.onnx").exists():
