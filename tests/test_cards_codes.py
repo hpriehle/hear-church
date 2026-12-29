@@ -365,6 +365,42 @@ def test_a_method_detached_at_stripe_says_so(client, hear, fake, mail, link_save
     assert "can't be charged any more" in mail.sent[-1][2] and "PaymentMethod" not in mail.sent[-1][2]
 
 
+def test_an_unknown_method_is_gone_too():
+    assert payments._method_gone(stripe.InvalidRequestError("No such PaymentMethod", "payment_method", "resource_missing"))
+    assert not payments._method_gone(stripe.InvalidRequestError("No such customer", "customer", "resource_missing"))
+
+
+def test_a_refusal_that_is_not_about_the_method_does_not_blame_it(client, hear, fake, mail, link_saved):
+    cong, token = link_saved
+    client.post("/api/hc/auto-topup", json={"enabled": True}, headers=auth(token))
+    meeting(hear, cong, "m1", 70)
+    fake.error = stripe.InvalidRequestError("Your account cannot currently make live charges.", None)
+    r = client.post("/api/hc/topup", json={"usd": 20}, headers=auth(token))
+    assert r.status_code == 502 and "nothing was charged" in r.text and "payment method" not in r.text
+    assert run(payments.auto_topup(cong["id"])) == "failed: refused"
+    assert hear.db.payment_profile(cong["id"])["auto_topup"] is True and mail.sent == []
+
+
+def test_a_receipt_address_stripe_refuses_does_not_stop_the_payment(client, hear, fake, mail, link_saved):
+    cong, token = link_saved
+    client.post("/api/hc/auto-topup", json={"enabled": True}, headers=auth(token))
+    meeting(hear, cong, "m1", 70)
+    create = fake.v1.payment_intents.create
+
+    def refuses_email(params, options=None):
+        if "receipt_email" in params:
+            fake.calls.append(("refused", params, options))
+            raise stripe.InvalidRequestError("Invalid email address: a@x.org.", "receipt_email", "email_invalid")
+        return create(params, options)
+    fake.v1.payment_intents.create = refuses_email
+    r = client.post("/api/hc/topup", json={"usd": 20, "request_id": "c1"}, headers=auth(token))
+    assert r.status_code == 200 and r.json()["status"] == "succeeded"
+    assert run(payments.auto_topup(cong["id"])) == "charged"
+    assert len(fake.of("pi")) == 2 and mail.sent == []
+    for (_, sent, key), (_, refused, first_key) in zip(fake.of("pi"), fake.of("refused")):
+        assert key == first_key and {**sent, "receipt_email": "a@example.org"} == refused
+
+
 @pytest.mark.parametrize("error", [stripe.APIConnectionError("no network"), stripe.RateLimitError("busy")])
 def test_stripe_being_away_is_not_a_decline(client, hear, fake, mail, link_saved, error):
     cong, token = link_saved

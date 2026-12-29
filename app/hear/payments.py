@@ -244,6 +244,26 @@ async def card_remove(request: Request):
 
 # ------------------------------------------------------------------ 1-click top-up
 
+async def _charge(client, params: dict[str, Any], opts: dict[str, Any] | None) -> Any:
+    """Create the payment. An e-mail address Stripe refuses costs the church its receipt, not the payment."""
+    import stripe
+    try:
+        return await asyncio.to_thread(client.v1.payment_intents.create, params, opts)
+    except stripe.InvalidRequestError as e:
+        if e.code != "email_invalid" or "receipt_email" not in params:
+            raise
+        log.warning("stripe refused the receipt e-mail of customer %s: charging without it", params["customer"])
+        # the same key: a refused request doesn't use it up, and it can never pay twice
+        return await asyncio.to_thread(client.v1.payment_intents.create,
+                                       {k: v for k, v in params.items() if k != "receipt_email"}, opts)
+
+
+def _method_gone(e: Any) -> bool:
+    """Is this InvalidRequestError about the saved method itself (unknown or detached at Stripe)?"""
+    return (e.code == "resource_missing" and e.param == "payment_method"
+            or "detached from a Customer" in str(e))   # Stripe gives a detached method no code or param
+
+
 class TopUp(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
     usd: int = Field(ge=1, le=100_000)
@@ -294,13 +314,15 @@ async def topup(request: Request, body: TopUp):
     opts = {"idempotency_key": f"hc-topup-{cong['id']}-{body.request_id}"} if body.request_id else None
     import stripe
     try:
-        pi = await asyncio.to_thread(client.v1.payment_intents.create, params, opts)
+        pi = await _charge(client, params, opts)
     except stripe.CardError as e:
         log.info("1-click top-up for %s declined: %s", cong["slug"], getattr(e, "code", None))
         return JSONResponse({"error": "card_declined", "message": e.user_message or DECLINED},
                             status_code=402)
-    except stripe.InvalidRequestError as e:   # e.g. detached at Stripe: trying again can't help, Stripe's page can
+    except stripe.InvalidRequestError as e:
         log.warning("1-click top-up for %s refused: %s", cong["slug"], e)
+        if not _method_gone(e):
+            raise HTTPException(502, "The payment didn't go through, and nothing was charged. Try again later.")
         return JSONResponse({"error": "needs_checkout", "message": "Your saved payment method can't be charged any "
                              "more: buy through the Stripe page instead."}, status_code=409)
     except Exception as e:
@@ -395,10 +417,11 @@ async def auto_topup(cid: int, now: float | None = None) -> str:
     day = int((now or time.time()) // 86400)
     import stripe
     try:
-        pi = await asyncio.to_thread(client.v1.payment_intents.create, params,
-                                     {"idempotency_key": f"hc-auto-{cid}-{day}"})
-    except stripe.InvalidRequestError as e:   # e.g. detached at Stripe; its own message is for developers
+        pi = await _charge(client, params, {"idempotency_key": f"hc-auto-{cid}-{day}"})
+    except stripe.InvalidRequestError as e:   # its own message is for developers
         log.warning("auto top-up for %s refused: %s", cong["slug"], e)
+        if not _method_gone(e):
+            return "failed: refused"   # not the church's doing: left on, tried again after the 24 h limit
         await auto_failed(cid, None, "The saved payment method can't be charged any more.")
         return "failed"
     except stripe.CardError as e:
