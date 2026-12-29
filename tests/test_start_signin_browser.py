@@ -397,7 +397,7 @@ def test_billing_texts_name_the_saved_method(size, saved, page, hear, client, se
         save_card(client, hear, fake, hear.db.by_slug("st-anne"))
     pg.goto(base + "/account?card=saved#billing")
     link, billing = saved == "link", pg.locator("#billing")
-    expect(pg.locator("#buy-msg")).to_have_text(f"Your {'Link' if link else 'card'} shows here within a minute.")
+    expect(pg.locator("#buy-msg")).to_have_text(f"Your {'saved payment method' if link else 'card'} shows here within a minute.")
     expect(pg.locator("#buy-hint")).to_have_text({
         None: "Stripe's secure payment page opens. Hours don't expire.",
         "card": "One click charges your saved card (Visa ••4242). Hours don't expire.",
@@ -438,6 +438,16 @@ def test_billing_texts_name_the_saved_method(size, saved, page, hear, client, se
     pg.click("#bundles button >> nth=0")
     pg.click("#confirm-yes")
     expect(pg.locator("#buy-msg")).to_have_text("Stripe didn't answer.")
+
+    # ---- a decline: Stripe's words for a card, no "card" for Link
+    fake.error = stripe.CardError("Your card has insufficient funds.", None, "card_declined",
+                                  json_body={"error": {"message": "Your card has insufficient funds."}})
+    pg.click("#bundles button >> nth=0")
+    pg.click("#confirm-yes")
+    expect(pg.locator("#buy-msg")).to_have_text(
+        "The payment was declined: insufficient funds." if link else "Your card has insufficient funds.")
+    if link:
+        assert "card" not in billing.inner_text().lower()
 
     # ---- remove: the question, its button, and the tab back to "nothing saved"
     pg.click("#card-remove")

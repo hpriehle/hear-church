@@ -428,7 +428,7 @@ async function init() {
   picker.show();
   const q = new URLSearchParams(location.search);
   if (q.get("paid")) { HC.say($("buy-msg"), "Thank you. If the bank approved the payment, the hours show here within a minute.", "good"); refreshSoon(); }
-  if (q.get("card")) { HC.say($("buy-msg"), `Your ${method()} shows here within a minute.`, "good"); refreshSoon(); }
+  if (q.get("card")) { HC.say($("buy-msg"), `Your ${method() === "Link" ? "saved payment method" : "card"} shows here within a minute.`, "good"); refreshSoon(); }
   if (location.hash) document.querySelector(location.hash)?.scrollIntoView();
 }
 

@@ -355,6 +355,32 @@ def test_failed_link_charges_never_mention_a_card(client, hear, fake, mail, link
     assert "The payment was declined." in text and "check your saved Link" in text and "card" not in text
 
 
+@pytest.mark.parametrize("stripes, link_reads", [
+    ("Your card has insufficient funds.", "The payment was declined: insufficient funds."),
+    ("Your card was declined.", "The payment was declined."),
+    ("Try again later.", "Try again later.")])
+@pytest.mark.parametrize("link", [True, False], ids=["link", "card"])
+def test_stripes_decline_reason_calls_only_a_card_a_card(client, hear, fake, mail, link, stripes, link_reads):
+    fake.link, reads = link, link_reads if link else stripes
+    cong, token = make_cong(hear)
+    client.post("/api/hc/card/setup", headers=auth(token))
+    save_card(client, hear, fake, cong)
+    on = {"json": {"enabled": True}, "headers": auth(token)}
+    client.post("/api/hc/auto-topup", **on)
+    meeting(hear, cong, "m1", 70)
+    fake.decline = stripes
+    r = client.post("/api/hc/topup", json={"usd": 20}, headers=auth(token))
+    assert r.status_code == 402 and r.json()["message"] == reads
+    assert run(payments.auto_topup(cong["id"])) == "failed"
+    client.post("/api/hc/auto-topup", **on)   # on again; this time Stripe's webhook brings the bad news
+    post_event(client, "payment_intent.payment_failed", {
+        "id": hear.db.payment_profile(cong["id"])["auto_last_pi"], "last_payment_error": {"message": stripes},
+        "metadata": {"congregation_id": str(cong["id"]), "kind": "auto"}})
+    assert len(mail.sent) == 2
+    for _, _, text in mail.sent:
+        assert f"didn't go through: {reads}\n" in text and not (link and "card" in text)
+
+
 def test_a_method_detached_at_stripe_says_so(client, hear, fake, mail, link_saved):
     cong, token = link_saved
     client.post("/api/hc/auto-topup", json={"enabled": True}, headers=auth(token))

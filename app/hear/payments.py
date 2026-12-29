@@ -52,6 +52,13 @@ BAD_CODE = "That code isn't valid."
 DECLINED = "The payment was declined."   # when Stripe gives no reason; true for a card and for Link
 
 
+def decline_reason(profile: dict[str, Any], why: str) -> str:
+    """Stripe's reason for a decline as the church reads it: Stripe says "Your card …" for a saved Link too."""
+    if profile["card_brand"] != "link" or "card" not in why.lower():
+        return why
+    return "The payment was declined: insufficient funds." if "insufficient funds" in why.lower() else DECLINED
+
+
 def _g(obj: Any, name: str, default: Any = None) -> Any:
     """A field of a Stripe object or a plain dict (webhook payloads, test fakes)."""
     if obj is None:
@@ -297,7 +304,7 @@ async def topup(request: Request, body: TopUp):
         pi = await asyncio.to_thread(client.v1.payment_intents.create, params, opts)
     except stripe.CardError as e:
         log.info("1-click top-up for %s declined: %s", cong["slug"], getattr(e, "code", None))
-        return JSONResponse({"error": "card_declined", "message": e.user_message or DECLINED},
+        return JSONResponse({"error": "card_declined", "message": decline_reason(p, e.user_message or DECLINED)},
                             status_code=402)
     except stripe.InvalidRequestError as e:   # e.g. detached at Stripe: trying again can't help, Stripe's page can
         log.warning("1-click top-up for %s refused: %s", cong["slug"], e)
@@ -424,6 +431,7 @@ async def auto_failed(cid: int, pi: str | None, why: str) -> None:
     p = h.db.payment_profile(cid)
     if not p["auto_topup"]:
         return
+    why = decline_reason(p, why)
     h.db.set_auto_topup(cid, False)
     if pi:
         h.db.set_auto_last_pi(cid, pi)
