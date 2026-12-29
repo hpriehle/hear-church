@@ -139,13 +139,26 @@ class TranslateCfg(BaseModel):
     audience: str = "Francophone members from West Africa, mostly Senegal"
 
 
+# The voices offered before the switch to clean licences (Tom is AGPLv3, claude's origin is undocumented) → the voice
+# that took their place. [tts] old_voices = true brings them back; see old_voices_kept().
+OLD_VOICES = {"fr_FR-tom-medium": "fr_FR-siwis-medium", "es_MX-claude-high": "es_ES-sharvard-medium"}
+
+
 class TtsCfg(BaseModel):
     engine: str = "piper"
-    voice: str = "fr_FR-tom-medium"
+    voice: str = ""      # "" = the language's default (French: siwis, or Tom with old_voices)
+    old_voices: bool = False   # offer and download OLD_VOICES again, and French defaults to Tom
     rate: int = 190
     volume: float = 1.0
     speed: float = 1.0   # other languages: 1.0 = the voice's natural pace (French uses rate instead)
     lang: str = "fr"     # which macOS voices `say` picks from
+
+    @model_validator(mode="after")
+    def _default_french(self) -> "TtsCfg":
+        if self.lang == "fr" and (not self.voice or self.engine == "say"):
+            # "say": a choice saved by an older version. Apple's licence doesn't allow broadcasting macOS voices.
+            self.engine, self.voice = "piper", "fr_FR-tom-medium" if self.old_voices else "fr_FR-siwis-medium"
+        return self
 
 
 # Piper voices an older version offered → the voice that replaced them (0.3.0: English Joe/Kristin → Mike/Kathleen).
@@ -275,12 +288,10 @@ class Settings(BaseModel):
 
 def tts_for(settings: "Settings", code: str) -> TtsCfg:
     """Voice settings for one output language (rate and volume are shared)."""
-    # "say": a choice saved by an older version. Apple's licence doesn't allow broadcasting macOS voices.
     if code == "fr":
-        tts = settings.tts
-        return tts.model_copy(update={"engine": "piper", "voice": "fr_FR-tom-medium"}) if tts.engine == "say" else tts
+        return settings.tts
     v = settings.voices.get(code)
-    if v is None or v.engine == "say":
+    if v is None or v.engine == "say":   # "say": see TtsCfg
         v = (WOLOF_SPEECHT5 if code == "wo" and _commercial_wolof() else DEFAULT_VOICES.get(code)) \
             or VoiceCfg(engine="piper", voice="")
     elif v.engine == "mms" and _commercial_wolof():  # non-commercial licence: not in the paid app (Mac, Windows)
@@ -348,6 +359,14 @@ def load_settings(config_path: Path = CONFIG_PATH) -> Settings:
         except json.JSONDecodeError:
             pass
     return Settings.model_validate(_env_overrides(data))
+
+
+def old_voices_kept(s: Settings | None = None) -> set[str]:
+    """The OLD_VOICES this install still uses: all with [tts] old_voices, otherwise those a person had picked."""
+    s = s or load_settings()
+    if s.tts.old_voices:
+        return set(OLD_VOICES)
+    return {s.tts.voice, *(v.voice for v in s.voices.values())} & set(OLD_VOICES)
 
 
 # Set by the Hear Church Mac app for the engine it runs: they win over config.toml and the overrides file,

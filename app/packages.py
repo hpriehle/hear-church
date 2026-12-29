@@ -32,15 +32,15 @@ from typing import Any, Callable, Iterable
 import httpx
 
 from . import wolof_asr, wolof_voice
-from .config import HOME, PIPER_DIR, ROOT
+from .config import HOME, OLD_VOICES, PIPER_DIR, ROOT, load_settings, old_voices_kept
 
 log = logging.getLogger("packages")
 
 PIPER_URL = "https://huggingface.co/rhasspy/piper-voices/resolve/main/{family}/{region}/{name}/{quality}/{voice}.{ext}"
 # Only voices whose licence allows a paid service: not ru_RU-irina (unknown) or ru_RU-ruslan (non-commercial).
 PIPER_VOICES = {
-    "fr": ("French voices", ("fr_FR-tom-medium", "fr_FR-siwis-medium")),
-    "es": ("Spanish voices", ("es_MX-ald-medium", "es_MX-claude-high")),
+    "fr": ("French voice", ("fr_FR-siwis-medium",)),
+    "es": ("Spanish voices", ("es_MX-ald-medium", "es_ES-sharvard-medium")),
     "ru": ("Russian voices", ("ru_RU-denis-medium", "ru_RU-dmitri-medium")),
     "pt": ("Portuguese voices", ("pt_BR-cadu-medium", "pt_BR-faber-medium")),
     "uk": ("Ukrainian voices", ("uk_UA-tetiana-high", "uk_UA-oleksa-high")),
@@ -56,10 +56,24 @@ PIPER_VOICES = {
 REPLACED_VOICES = {"en_US-joe-medium": "en", "en_US-kristin-medium": "en"}
 
 
+def _installed(voice: str) -> bool:
+    return all(dest.exists() for _, dest in _piper_files(voice))
+
+
+def _voices(code: str) -> tuple[str, ...]:
+    """The Piper voices of a language on this computer: an old voice it keeps (config.OLD_VOICES) comes with it, and
+    whoever picked one isn't made to download the voice that took its place."""
+    s = load_settings()
+    kept = [v for v in OLD_VOICES if v.startswith(code) and v in old_voices_kept(s)]
+    skip = set() if s.tts.old_voices else {OLD_VOICES[v] for v in kept if not _installed(OLD_VOICES[v])}
+    return (*(v for v in PIPER_VOICES[code][1] if v not in skip), *kept)
+
+
 def replaced_languages() -> list[str]:
     """Languages downloaded with voices this version no longer uses."""
-    return list(dict.fromkeys(code for voice, code in REPLACED_VOICES.items()
-                              if any(dest.exists() for _, dest in _piper_files(voice))))
+    codes = [code for voice, code in REPLACED_VOICES.items() if any(dest.exists() for _, dest in _piper_files(voice))]
+    codes += [v[:2] for v in OLD_VOICES if _installed(v) and not all(map(_installed, _voices(v[:2])))]
+    return list(dict.fromkeys(codes))
 
 
 def _delete_replaced(code: str) -> None:
@@ -84,7 +98,9 @@ BERT_TOKENIZER_FILES = ("vocab.txt", "tokenizer_config.json", "config.json", "to
 # The speech figure is the mlx model; Intel Macs use the smaller CPU model (FASTER_WHISPER_MB).
 FASTER_WHISPER_MB = 486
 FASTER_WHISPER_STEP_MB = 148    # the "base" model it can step down to (see stt.FW_LADDER)
-SIZES_MB = {"speech": 1615, "fr": 127, "wo": 634, "es": 127, "ru": 127, "pt": 126, "uk": 228, "fa": 127, "ne": 63, "vi": 63, "zh": 176, "en": 126, "lv": 64}
+SIZES_MB = {"speech": 1615, "fr": 63, "wo": 634, "es": 140, "ru": 127, "pt": 126, "uk": 228, "fa": 127, "ne": 63, "vi": 63, "zh": 176, "en": 126, "lv": 64}
+# config.OLD_VOICES and the voices that took their place, for a computer that keeps an old one
+VOICE_MB = {"fr_FR-tom-medium": 64, "fr_FR-siwis-medium": 63, "es_MX-claude-high": 63, "es_ES-sharvard-medium": 77}
 # Wolof speech recognition before its model is published (wolof_asr.json): the expected sizes.
 WOLOF_ASR_MB = {"mlx": 1700, "onnx": 330}
 WOLOF_VOICE_ONNX_MB = 260   # the ONNX Wolof voice, before wolof_voice.json names it
@@ -308,8 +324,11 @@ def package_for(code: str, stt_model: str, asr_runtime: str = "") -> Package | N
         return Package(code, name, size, piper_voices=voices, hf_repos=(BERT_TOKENIZER,),
                        hf_only=BERT_TOKENIZER_FILES, g2pw=True, libs=libs)
     if code in PIPER_VOICES:
-        name, voices = PIPER_VOICES[code]
-        return Package(code, name, SIZES_MB[code], piper_voices=voices)
+        name, usual = PIPER_VOICES[code]
+        voices = _voices(code)
+        size = SIZES_MB[code] + sum(VOICE_MB[v] for v in voices if v not in usual) \
+            - sum(VOICE_MB[v] for v in usual if v not in voices)
+        return Package(code, name, size, piper_voices=voices)
     if code == "wo" and wolof_voice.onnx_voice():   # Windows: the ONNX voice from our download host, no torch
         entry = wolof_voice.manifest()
         return Package("wo", "Wolof voice", round(entry["size"] / 1e6) if entry else WOLOF_VOICE_ONNX_MB, model=entry,
@@ -430,7 +449,7 @@ class Packages:
             paths += [G2PW_DIR, G2PW_DIR.with_name("g2pW.part"), PIPER_DIR / "g2pw.tar.gz", PIPER_DIR / "g2pw.tar.gz.part"]
         if p.libs and not any(o.libs for o in others):
             paths += [LIBS_DIR / (p.libs["id"] + end) for end in ("", ".unpacking", ".tar.gz", ".tar.gz.part")]
-        for v in p.piper_voices:
+        for v in dict.fromkeys((*p.piper_voices, *(v for v in OLD_VOICES if v.startswith(p.id)))):
             for _, dest in _piper_files(v):
                 paths += [dest, dest.with_name(dest.name + ".part")]
         return paths

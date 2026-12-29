@@ -30,11 +30,13 @@ start_ollama() {
   fi
 }
 
-# Open-source Piper voices, ~63 MB each, kept in models/piper: French Tom (male) and Siwis (female)
-# for meetings; Spanish and English for the conversation page (/talk).
+# Open-source Piper voices, 63-77 MB each, kept in models/piper: French and Spanish for meetings (app/packages.py;
+# config.toml [tts] old_voices adds the two older ones), Spanish and English for the conversation page (/talk).
 ensure_piper_voices() {
   mkdir -p models/piper
-  for f in fr_FR-tom-medium fr_FR-siwis-medium es_MX-claude-high en_US-kathleen-medium; do
+  local voices
+  voices="$(uv run --quiet ${EXTRAS[@]+"${EXTRAS[@]}"} python -c "from app.packages import _voices as v; print(*v('fr'), *v('es'))")"
+  for f in $voices en_US-kathleen-medium; do
     IFS=- read -r loc name quality <<< "$f"
     for ext in onnx onnx.json; do
       [ -s "models/piper/$f.$ext" ] && continue

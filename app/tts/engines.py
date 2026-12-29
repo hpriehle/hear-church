@@ -16,7 +16,7 @@ from pathlib import Path
 
 import numpy as np
 
-from ..config import MODELS_DIR, PIPER_DIR, TtsCfg
+from ..config import MODELS_DIR, OLD_VOICES, PIPER_DIR, TtsCfg, old_voices_kept
 
 log = logging.getLogger("tts")
 
@@ -52,14 +52,17 @@ def _resample(pcm: np.ndarray, sr_in: int, sr_out: int) -> np.ndarray:
 
 # ------------------------------------------------------------------ Piper
 
-DEFAULT_PIPER_VOICES = {"fr_FR-tom-medium", "es_MX-ald-medium", "ru_RU-denis-medium", "pt_BR-cadu-medium",
+DEFAULT_PIPER_VOICES = {"fr_FR-siwis-medium", "es_MX-ald-medium", "ru_RU-denis-medium", "pt_BR-cadu-medium",
                         "uk_UA-tetiana-high", "fa_IR-amir-medium", "ne_NP-chitwan-medium", "vi_VN-vais1000-medium",
                         "zh_CN-chaowen-medium", "en_US-mike-medium", "lv_LV-aivars-medium"}
+# Models that hold several speakers → the one we use (sharvard: 0 = male, 1 = female).
+PIPER_SPEAKERS = {"es_ES-sharvard-medium": 1}
 # What the operator sees for each voice: a common first name for that language, never a model or engine name.
 _VOICE_PEOPLE = {
-    "fr": [("fr_FR-tom-medium", "Male", "Julien"), ("fr_FR-siwis-medium", "Female", "Camille")],
+    "fr": [("fr_FR-siwis-medium", "Female", "Camille"), ("fr_FR-tom-medium", "Male", "Julien")],
     "wo": [("male", "Male", "Moussa"), ("female", "Female", "Fatou")],
-    "es": [("es_MX-ald-medium", "Male", "Carlos"), ("es_MX-claude-high", "Female", "Lucía")],
+    "es": [("es_MX-ald-medium", "Male", "Carlos"), ("es_ES-sharvard-medium", "Female", "Elena"),
+           ("es_MX-claude-high", "Female", "Lucía")],
     "ru": [("ru_RU-denis-medium", "Male", "Ivan"), ("ru_RU-dmitri-medium", "Male", "Alexei")],
     "pt": [("pt_BR-cadu-medium", "Male", "João"), ("pt_BR-faber-medium", "Male", "Pedro")],
     "uk": [("uk_UA-tetiana-high", "Female", "Olena"), ("uk_UA-oleksa-high", "Male", "Andriy")],
@@ -83,18 +86,25 @@ def voice_label(lang: str, voice: str) -> str:
     return "Voice"
 
 
+def _on_disk(voice: str) -> bool:
+    return all((PIPER_DIR / f"{voice}.{ext}").exists() for ext in ("onnx", "onnx.json"))
+
+
 def voice_catalog() -> dict[str, list[dict]]:
     """Every voice each language offers, downloaded or not, so the operator can hear them before downloading.
+    An old voice (config.OLD_VOICES) only where this computer has it or keeps it.
     The Mac app plays each from a recording built into it: mac/make_voice_samples.py makes them."""
+    kept = old_voices_kept()
     return {lang: [{"id": f"{'speecht5' if lang == 'wo' else 'piper'}:{v}", "engine": "speecht5" if lang == "wo" else "piper",
-                    "voice": v, "label": voice_label(lang, v), "lang": lang} for v, _, _ in people]
+                    "voice": v, "label": voice_label(lang, v), "lang": lang}
+                   for v, _, _ in people if v not in OLD_VOICES or v in kept or _on_disk(v)]
             for lang, people in _VOICE_PEOPLE.items()}
 
 
 def list_piper_voices(lang: str = "fr") -> list[dict]:
     out = []
     for p in sorted(PIPER_DIR.glob("*.onnx")):
-        if not Path(str(p) + ".json").exists():
+        if not _on_disk(p.stem):
             continue
         parts = p.stem.split("-")  # fr_FR-tom-medium
         if not parts[0].startswith(lang):
@@ -136,11 +146,16 @@ class PiperTts:
     name = "piper"
 
     def __init__(self, cfg: TtsCfg, out_sr: int):
-        from piper import PiperVoice
-
         self.cfg = cfg
         self.out_sr = out_sr
-        voice = cfg.voice if (PIPER_DIR / f"{cfg.voice}.onnx").exists() else ""
+        self._lock = threading.Lock()
+        self._load()
+
+    def _load(self) -> None:
+        from piper import PiperVoice
+
+        cfg = self.cfg
+        voice = cfg.voice if _on_disk(cfg.voice) else ""
         if not voice:
             available = [v["voice"] for v in list_piper_voices(cfg.lang)]
             if not available:
@@ -158,7 +173,6 @@ class PiperTts:
             _PIPER_LOADED[path] = PiperVoice.load(path, download_dir=PIPER_DIR)
             _share_cpu(_PIPER_LOADED[path], path)
         self._pv = _PIPER_LOADED[path]
-        self._lock = threading.Lock()
 
     def synth(self, text: str, speed: float = 1.0) -> np.ndarray:
         from piper import SynthesisConfig
@@ -166,7 +180,11 @@ class PiperTts:
         # length_scale < 1 speaks faster. cfg.rate is in words per minute, relative to ~175.
         length = 1.0 / max(0.5, speed * self.cfg.rate / 175.0)
         with self._lock:
-            chunks = list(self._pv.synthesize(text, syn_config=SynthesisConfig(length_scale=length)))
+            if self.voice != self.cfg.voice and _on_disk(self.cfg.voice):   # its download finished meanwhile
+                self._load()
+                log.info("Piper voice %s is ready: using it", self.voice)
+            chunks = list(self._pv.synthesize(text, syn_config=SynthesisConfig(
+                length_scale=length, speaker_id=PIPER_SPEAKERS.get(self.voice))))
         if not chunks:
             return np.zeros(0, dtype=np.int16)
         sr = chunks[0].sample_rate

@@ -17,6 +17,8 @@ the licences, to decide what to fix and what to put in front of a lawyer if anyt
   (also fixed here; the credits page still needs it).
 - **If Harrison ever wants the engine to be closed source**, Piper in the same process stops being allowed. Then
   Piper would have to run as its own program, or be replaced. See option C.
+- **Voices changed 2026-12-29:** *siwis* (CC BY 4.0) is the French voice and *sharvard* (CC BY 3.0) the Spanish female
+  voice; *Tom* and *claude* are no longer offered to a new install. The text below about them is the 2026-11-14 check.
 - **Two voice questions for Harrison** (not GPL): the default French voice *Tom* is AGPLv3, and three voices
   (Persian *amir* and *ganji*, Vietnamese *vais1000*) are fine-tuned from the Lessac/Blizzard 2013 voice, whose
   recordings are licensed for research only. See "Voices".
@@ -104,10 +106,11 @@ Piper voices, from each voice's `MODEL_CARD` in `rhasspy/piper-voices` (fetched 
 
 | Voice | Card licence | Fine-tuned from | Verdict |
 |---|---|---|---|
-| fr_FR-tom-medium (default French) | **AGPLv3** | — | allowed, but see "Voices" |
-| fr_FR-siwis-medium | CC BY 4.0 | hifi_tts_92 (Hi-Fi TTS, CC BY 4.0) | yes, with attribution of both |
+| fr_FR-tom-medium (not offered since 2026-12-29) | **AGPLv3** | — | allowed, but see "Voices" |
+| fr_FR-siwis-medium (default French) | CC BY 4.0 | hifi_tts_92 (Hi-Fi TTS, CC BY 4.0) | yes, with attribution of both |
 | es_MX-ald-medium | Unlicense | davefx (CC0) | yes |
-| es_MX-claude-high | Apache-2.0 | — | yes |
+| es_ES-sharvard-medium, speaker 1 (female) | CC BY 3.0 | hifi_tts_92 (Hi-Fi TTS, CC BY 4.0) | yes, with attribution of both |
+| es_MX-claude-high (not offered since 2026-12-29) | Apache-2.0 | not stated | origin undocumented |
 | ru_RU-denis-medium | CC0 | rdh (CC0) | yes |
 | ru_RU-dmitri-medium | CC0 | hifi_tts_92 (CC BY 4.0) | yes, credit Hi-Fi TTS |
 | pt_BR-cadu-medium | CC0 | rdh (CC0) | yes |
@@ -204,7 +207,10 @@ Complies.
 
 ## Voices (not GPL, but for Harrison)
 
-- **fr_FR-tom (AGPLv3), the default French voice.** We don't redistribute it (each Mac downloads it from Hugging
+- **Credits CC BY asks for** (in `THIRD_PARTY_NOTICES.md`, the Windows About tab and `download/src/credits.html`, checked
+  2026-12-29 against the MODEL_CARDs and dataset pages): SIWIS, CC BY 4.0, https://doi.org/10.7488/ds/1705; Sharvard_IJA,
+  CC BY 3.0, https://doi.org/10.7488/ds/75; Hi-Fi TTS, CC BY 4.0, https://www.openslr.org/109/ (base of both voices).
+- **fr_FR-tom (AGPLv3), the default French voice until 2026-12-29.** We don't redistribute it (each Mac downloads it from Hugging
   Face) and we don't modify it, so AGPL's network clause (§13, which covers *modified* versions) isn't triggered;
   attribution and a link to its source (git.bksp.space/Tjiho/French-tts-model-piper) are already in the notices
   and on the credits page. Allowed. The doubt is that nobody knows what "Corresponding Source" of a voice model is;
@@ -250,5 +256,5 @@ Total about one working day, no change to how the app sounds or behaves. Must be
 
 1. Option A (engine stays MIT, add source + notices) — or does he want the engine closed source someday? Then
    Piper must move out of process (B) or be replaced (C), and the x264/x265 question comes back for Intel.
-2. Keep *Tom* (AGPLv3) as the default French voice, or switch the default to *siwis*?
+2. ~~Keep *Tom* (AGPLv3) as the default French voice, or switch to *siwis*?~~ Switched to *siwis* on 2026-12-29.
 3. Keep the three Lessac-derived voices (Persian ×2, Vietnamese), or drop/replace them?

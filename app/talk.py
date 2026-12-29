@@ -34,7 +34,7 @@ log = logging.getLogger("talk")
 
 LANGS = {"en": "English", "es": "Español"}
 # Preferred Piper voices (both in the app's voice packages); any installed voice of the language stands in.
-VOICES = {"es": "es_MX-claude-high", "en": "en_US-kathleen-medium"}
+VOICES = {"es": "es_ES-sharvard-medium", "en": "en_US-kathleen-medium"}
 TTS_SR = 22050
 
 SYSTEM_PROMPT = """You are the interpreter in a face-to-face, one-on-one conversation between an English speaker and a Spanish speaker. They share one laptop: it listens, you translate, and a text-to-speech voice reads your translation aloud to the other person.
@@ -326,10 +326,12 @@ class TalkSession:
 
     @staticmethod
     def _synth(lang: str, text: str) -> np.ndarray:
+        from .config import OLD_VOICES, old_voices_kept
         from .tts.engines import PiperTts
         from .tts.normalize import speechify
 
-        tts = PiperTts(TtsCfg(engine="piper", voice=VOICES[lang], rate=185, lang=lang), TTS_SR)  # loaded once, then cached
+        voice = next((old for old in old_voices_kept() if OLD_VOICES[old] == VOICES[lang]), VOICES[lang])
+        tts = PiperTts(TtsCfg(engine="piper", voice=voice, rate=185, lang=lang), TTS_SR)  # loaded once, then cached
         return tts.synth(speechify(lang, text))
 
     async def close(self) -> None:

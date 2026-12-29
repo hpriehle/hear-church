@@ -81,9 +81,9 @@ public sealed record OutputLanguage(string Id, string Name, string Native, bool 
 
     public static readonly IReadOnlyList<OutputLanguage> All = new List<OutputLanguage>
     {
-        new("fr", "French", "Français", true, 127),
+        new("fr", "French", "Français", true, 63),
         new("wo", "Wolof", "Wolof", true, 260),          // the ONNX voice (the engine reports the real size)
-        new("es", "Spanish", "Español", true, 127),
+        new("es", "Spanish", "Español", true, 140),
         new("ru", "Russian", "Русский", true, 127),
         new("pt", "Portuguese", "Português", true, 126),
         new("uk", "Ukrainian", "Українська", true, 228),

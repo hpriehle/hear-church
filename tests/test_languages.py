@@ -37,10 +37,10 @@ def test_language_has_a_downloadable_voice(code):
 
 
 def test_voice_files_keep_their_full_names():
-    url, dest = _piper_files("es_MX-claude-high")[0]
-    assert url.endswith("/es/es_MX/claude/high/es_MX-claude-high.onnx") and dest.name == "es_MX-claude-high.onnx"
-    url, dest = _piper_files("fr_FR-tom-medium")[1]
-    assert url.endswith("/fr/fr_FR/tom/medium/fr_FR-tom-medium.onnx.json") and dest.name == "fr_FR-tom-medium.onnx.json"
+    url, dest = _piper_files("es_ES-sharvard-medium")[0]
+    assert url.endswith("/es/es_ES/sharvard/medium/es_ES-sharvard-medium.onnx") and dest.name == "es_ES-sharvard-medium.onnx"
+    url, dest = _piper_files("fr_FR-siwis-medium")[1]
+    assert url.endswith("/fr/fr_FR/siwis/medium/fr_FR-siwis-medium.onnx.json") and dest.name == "fr_FR-siwis-medium.onnx.json"
 
 
 def test_scripture_references_are_read_as_chapter_and_verse():
@@ -190,7 +190,7 @@ def test_new_language_has_a_prompt_a_voice_and_a_glossary_file(code):
 def test_macos_voices_saved_earlier_are_replaced():
     s = Settings.model_validate({"tts": {"engine": "say", "voice": "Thomas"},
                                  "voices": {"en": {"engine": "say", "voice": "Samantha"}}})
-    assert tts_for(s, "fr").engine == "piper" and tts_for(s, "fr").voice == "fr_FR-tom-medium"
+    assert tts_for(s, "fr").engine == "piper" and tts_for(s, "fr").voice == "fr_FR-siwis-medium"
     assert tts_for(s, "en").engine == "piper" and tts_for(s, "en").voice == "en_US-mike-medium"
     assert tts_for(Settings(), "en").engine == "piper"
 
