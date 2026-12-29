@@ -222,13 +222,14 @@ async def card_setup(request: Request):
 
 @router.get("/api/hc/card/done", response_class=HTMLResponse)
 async def card_done():
-    return api._page("Card saved", "Your card is saved with Stripe. It shows in Hear Church within a minute; you can "
-                                   "close this page.")
+    # opened without a sign-in, so it can't tell a card from Link: words that fit both
+    return api._page("Payment method saved", "It is saved with Stripe and shows in Hear Church within a minute. "
+                                             "You can close this page.")
 
 
 @router.get("/api/hc/card/cancelled", response_class=HTMLResponse)
 async def card_cancelled():
-    return api._page("No card saved", "Nothing was saved. You can close this page.")
+    return api._page("Nothing saved", "No payment method was saved. You can close this page.")
 
 
 @router.post("/api/hc/card/remove")

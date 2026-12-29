@@ -144,7 +144,10 @@ def test_save_a_card_through_stripe_setup_and_remove_it(client, hear, fake):
     assert p["mode"] == "setup" and p["customer"] == "cus_1" and p["currency"] == "usd"
     assert p["setup_intent_data"]["metadata"]["congregation_id"] == str(cong["id"])
     assert p["success_url"] == "https://hear.test/api/hc/card/done"
-    assert client.get("/api/hc/card/done").status_code == 200
+    done = client.get("/api/hc/card/done")   # the same page for a saved card and a saved Link
+    assert done.status_code == 200 and "Payment method saved" in done.text and "card" not in done.text.lower()
+    cancelled = client.get("/api/hc/card/cancelled")
+    assert cancelled.status_code == 200 and "No payment method was saved." in cancelled.text
     # a second setup reuses the customer
     client.post("/api/hc/card/setup", headers=auth(token))
     assert len(fake.of("customer")) == 1
