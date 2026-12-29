@@ -31,6 +31,8 @@ class FakeStripe:
         self.calls: list[tuple] = []
         self.pi_status = "succeeded"
         self.decline: str | None = None
+        self.error: Exception | None = None
+        self.link = False   # the saved method is Link: no card details
         self.n = 0
         v1 = NS()
         v1.checkout = NS(sessions=NS(create=self._session))
@@ -55,12 +57,16 @@ class FakeStripe:
 
     def _pm(self, pm):
         self.calls.append(("pm", pm))
+        if self.link:
+            return NS(id=pm, type="link", customer="cus_1", card=None, link=NS(email="a@example.org"))
         return NS(id=pm, type="card", customer="cus_1",
                   card=NS(brand="visa", last4="4242", exp_month=12, exp_year=2030))
 
     def _pi(self, params, options=None):
         self.n += 1
         self.calls.append(("pi", params, options))
+        if self.error:
+            raise self.error
         if self.decline:
             e = stripe.CardError(self.decline, None, "card_declined")
             e.error = NS(payment_intent=NS(id=f"pi_declined_{self.n}"))
@@ -138,7 +144,10 @@ def test_save_a_card_through_stripe_setup_and_remove_it(client, hear, fake):
     assert p["mode"] == "setup" and p["customer"] == "cus_1" and p["currency"] == "usd"
     assert p["setup_intent_data"]["metadata"]["congregation_id"] == str(cong["id"])
     assert p["success_url"] == "https://hear.test/api/hc/card/done"
-    assert client.get("/api/hc/card/done").status_code == 200
+    done = client.get("/api/hc/card/done")   # the same page for a saved card and a saved Link
+    assert done.status_code == 200 and "Payment method saved" in done.text and "card" not in done.text.lower()
+    cancelled = client.get("/api/hc/card/cancelled")
+    assert cancelled.status_code == 200 and "No payment method was saved." in cancelled.text
     # a second setup reuses the customer
     client.post("/api/hc/card/setup", headers=auth(token))
     assert len(fake.of("customer")) == 1
@@ -274,7 +283,8 @@ def test_auto_top_up_after_a_meeting_once_a_day_and_off_on_failure(client, hear,
     assert post_event(client, "payment_intent.succeeded", pi).json()["credited"] is True
     post_event(client, "payment_intent.succeeded", pi)
     (to, subject, text), = mail.sent
-    assert to == "a@example.org" and "automatically" in subject and "$50.00" in text and "11 language-hours" in text
+    assert to == "a@example.org" and "automatically" in subject
+    assert "we charged your saved card $50.00 for 11 language-hours." in text
     # a day later, a declined card: auto top-up goes off and the main address is told
     hear.db._x("UPDATE payment_profiles SET auto_last_at = ?", (time.time() - 25 * 3600,))
     meeting(hear, cong, "m2", 11 * 60, first_seq=5000)
@@ -304,6 +314,134 @@ def test_auto_top_up_turns_off_on_a_late_failure(client, hear, fake, mail):
     post_event(client, "payment_intent.payment_failed", failed)
     assert hear.db.payment_profile(cong["id"])["auto_topup"] is False
     assert "The bank said no." in mail.sent[-1][2]
+
+
+DETACHED = "The provided PaymentMethod was previously used with a PaymentIntent or was detached from a Customer."
+
+
+@pytest.fixture
+def link_saved(client, hear, fake):
+    """A congregation whose saved method is Link, as Stripe's test mode returns it: type "link", card null."""
+    fake.link = True
+    cong, token = make_cong(hear)
+    client.post("/api/hc/card/setup", headers=auth(token))
+    save_card(client, hear, fake, cong)
+    return cong, token
+
+
+def test_link_pays_by_one_click_and_automatically_credited_once_each(client, hear, fake, mail, link_saved):
+    cong, token = link_saved
+    card = client.get("/api/hc/billing", headers=auth(token)).json()["card"]
+    assert card["brand"] == "link" and card["last4"] is None and card["exp_month"] is None
+    client.post("/api/hc/auto-topup", json={"enabled": True, "usd": 20}, headers=auth(token))
+    meeting(hear, cong, "m1", 70)
+    assert run(payments.auto_topup(cong["id"])) == "charged"
+    assert client.post("/api/hc/topup", json={"usd": 20}, headers=auth(token)).json()["status"] == "succeeded"
+    for n, (_, p, _) in enumerate(fake.of("pi")):
+        assert p["payment_method"] == "pm_card_visa" and p["customer"] == "cus_1"
+        pi = pi_succeeded(cong["id"], f"pi_link_{n}", meta=p["metadata"])
+        assert [post_event(client, "payment_intent.succeeded", pi).json()["credited"] for _ in "ab"] == [True, False]
+    assert len(hear.db.credits(cong["id"])) == 2
+    (_, _, text), = mail.sent   # only the automatic one is e-mailed, once
+    assert "we charged your saved Link $20.00 for 4 language-hours." in text and "card" not in text
+
+
+def test_failed_link_charges_never_mention_a_card(client, hear, fake, mail, link_saved):
+    cong, token = link_saved
+    client.post("/api/hc/auto-topup", json={"enabled": True}, headers=auth(token))
+    meeting(hear, cong, "m1", 70)
+    fake.error = stripe.CardError(None, None, "payment_intent_payment_attempt_failed")   # no reason given
+    r = client.post("/api/hc/topup", json={"usd": 20}, headers=auth(token))
+    assert r.status_code == 402 and r.json()["message"] == "The payment was declined."
+    assert run(payments.auto_topup(cong["id"])) == "failed"
+    text = mail.sent[-1][2]
+    assert "The payment was declined." in text and "check your saved Link" in text and "card" not in text
+
+
+@pytest.mark.parametrize("stripes, link_reads", [
+    ("Your card has insufficient funds.", "The payment was declined: insufficient funds."),
+    ("Your card was declined.", "The payment was declined."),
+    ("Try again later.", "Try again later.")])
+@pytest.mark.parametrize("link", [True, False], ids=["link", "card"])
+def test_stripes_decline_reason_calls_only_a_card_a_card(client, hear, fake, mail, link, stripes, link_reads):
+    fake.link, reads = link, link_reads if link else stripes
+    cong, token = make_cong(hear)
+    client.post("/api/hc/card/setup", headers=auth(token))
+    save_card(client, hear, fake, cong)
+    on = {"json": {"enabled": True}, "headers": auth(token)}
+    client.post("/api/hc/auto-topup", **on)
+    meeting(hear, cong, "m1", 70)
+    fake.decline = stripes
+    r = client.post("/api/hc/topup", json={"usd": 20}, headers=auth(token))
+    assert r.status_code == 402 and r.json()["message"] == reads
+    assert run(payments.auto_topup(cong["id"])) == "failed"
+    client.post("/api/hc/auto-topup", **on)   # on again; this time Stripe's webhook brings the bad news
+    post_event(client, "payment_intent.payment_failed", {
+        "id": hear.db.payment_profile(cong["id"])["auto_last_pi"], "last_payment_error": {"message": stripes},
+        "metadata": {"congregation_id": str(cong["id"]), "kind": "auto"}})
+    assert len(mail.sent) == 2
+    for _, _, text in mail.sent:
+        assert f"didn't go through: {reads}\n" in text and not (link and "card" in text)
+
+
+def test_a_method_detached_at_stripe_says_so(client, hear, fake, mail, link_saved):
+    cong, token = link_saved
+    client.post("/api/hc/auto-topup", json={"enabled": True}, headers=auth(token))
+    meeting(hear, cong, "m1", 70)
+    fake.error = stripe.InvalidRequestError(DETACHED, None)
+    r = client.post("/api/hc/topup", json={"usd": 20}, headers=auth(token))
+    assert r.status_code == 409 and r.json()["error"] == "needs_checkout"   # the web and the apps open Stripe's page
+    assert "can't be charged any more" in r.json()["message"]
+    assert run(payments.auto_topup(cong["id"])) == "failed"
+    assert hear.db.payment_profile(cong["id"])["auto_topup"] is False
+    assert "can't be charged any more" in mail.sent[-1][2] and "PaymentMethod" not in mail.sent[-1][2]
+
+
+def test_an_unknown_method_is_gone_too():
+    assert payments._method_gone(stripe.InvalidRequestError("No such PaymentMethod", "payment_method", "resource_missing"))
+    assert not payments._method_gone(stripe.InvalidRequestError("No such customer", "customer", "resource_missing"))
+
+
+def test_a_refusal_that_is_not_about_the_method_does_not_blame_it(client, hear, fake, mail, link_saved):
+    cong, token = link_saved
+    client.post("/api/hc/auto-topup", json={"enabled": True}, headers=auth(token))
+    meeting(hear, cong, "m1", 70)
+    fake.error = stripe.InvalidRequestError("Your account cannot currently make live charges.", None)
+    r = client.post("/api/hc/topup", json={"usd": 20}, headers=auth(token))
+    assert r.status_code == 502 and "nothing was charged" in r.text and "payment method" not in r.text
+    assert run(payments.auto_topup(cong["id"])) == "failed: refused"
+    assert hear.db.payment_profile(cong["id"])["auto_topup"] is True and mail.sent == []
+
+
+def test_a_receipt_address_stripe_refuses_does_not_stop_the_payment(client, hear, fake, mail, link_saved):
+    cong, token = link_saved
+    client.post("/api/hc/auto-topup", json={"enabled": True}, headers=auth(token))
+    meeting(hear, cong, "m1", 70)
+    create = fake.v1.payment_intents.create
+
+    def refuses_email(params, options=None):
+        if "receipt_email" in params:
+            fake.calls.append(("refused", params, options))
+            raise stripe.InvalidRequestError("Invalid email address: a@x.org.", "receipt_email", "email_invalid")
+        return create(params, options)
+    fake.v1.payment_intents.create = refuses_email
+    r = client.post("/api/hc/topup", json={"usd": 20, "request_id": "c1"}, headers=auth(token))
+    assert r.status_code == 200 and r.json()["status"] == "succeeded"
+    assert run(payments.auto_topup(cong["id"])) == "charged"
+    assert len(fake.of("pi")) == 2 and mail.sent == []
+    for (_, sent, key), (_, refused, first_key) in zip(fake.of("pi"), fake.of("refused")):
+        assert key == first_key and {**sent, "receipt_email": "a@example.org"} == refused
+
+
+@pytest.mark.parametrize("error", [stripe.APIConnectionError("no network"), stripe.RateLimitError("busy")])
+def test_stripe_being_away_is_not_a_decline(client, hear, fake, mail, link_saved, error):
+    cong, token = link_saved
+    client.post("/api/hc/auto-topup", json={"enabled": True}, headers=auth(token))
+    meeting(hear, cong, "m1", 70)
+    fake.error = error
+    assert client.post("/api/hc/topup", json={"usd": 20}, headers=auth(token)).status_code == 502
+    assert run(payments.auto_topup(cong["id"])) == "failed: no answer"
+    assert hear.db.payment_profile(cong["id"])["auto_topup"] is True and mail.sent == []
 
 
 def test_a_meeting_ending_starts_the_auto_top_up_check(hear, monkeypatch):

@@ -169,7 +169,8 @@ async function done() {
   if (me.congregation.billing !== "credits") return;
   try {
     const b = await HC.call("/api/hc/billing");
-    if (b.card) HC.say($("card-note"), `Card saved: ${b.card.brand} ••${b.card.last4}.`, "good");
+    if (b.card) HC.say($("card-note"), b.card.last4 ? `Card saved: ${b.card.brand} ••${b.card.last4}.`
+      : b.card.brand === "link" ? "Link saved." : "Card saved.", "good");
     else if (b.can_save_card) $("card-offer").hidden = false;
   } catch (e) { /* billing shows under /account */ }
 }

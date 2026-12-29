@@ -14,8 +14,8 @@ Device routes (Authorization: Bearer <device token>):
   POST /api/hc/topup {usd, request_id?} → 1-click: charges the saved card for the bundle at that price (less a
                                  pending % off). {status: "succeeded"|"processing"} (the credit shows once Stripe's
                                  webhook arrives, within seconds), {status: "requires_action", url} (3-D Secure: open
-                                 url, Stripe's page), 402 card_declined {message}, 409 no_card (buy through
-                                 /api/hc/checkout instead), 400 not_a_bundle, 503 not_configured.
+                                 url, Stripe's page), 402 card_declined {message}, 409 no_card or needs_checkout
+                                 (buy through /api/hc/checkout instead), 400 not_a_bundle, 503 not_configured.
   POST /api/hc/auto-topup {enabled, usd?} → {ok, auto_topup}: optional, off by default. Needs a saved card.
   POST /api/hc/codes/check {code} (no device needed; onboarding) → {ok, type, value, message}, 403 bad_code
   POST /api/hc/codes/redeem {code} → {ok, type, value, message, already, billing, …billing answer}; 403 bad_code
@@ -49,6 +49,14 @@ log = logging.getLogger("hear")
 router = APIRouter()
 
 BAD_CODE = "That code isn't valid."
+DECLINED = "The payment was declined."   # when Stripe gives no reason; true for a card and for Link
+
+
+def decline_reason(profile: dict[str, Any], why: str) -> str:
+    """Stripe's reason for a decline as the church reads it: Stripe says "Your card …" for a saved Link too."""
+    if profile["card_brand"] != "link" or "card" not in why.lower():
+        return why
+    return "The payment was declined: insufficient funds." if "insufficient funds" in why.lower() else DECLINED
 
 
 def _g(obj: Any, name: str, default: Any = None) -> Any:
@@ -214,13 +222,14 @@ async def card_setup(request: Request):
 
 @router.get("/api/hc/card/done", response_class=HTMLResponse)
 async def card_done():
-    return api._page("Card saved", "Your card is saved with Stripe. It shows in Hear Church within a minute; you can "
-                                   "close this page.")
+    # opened without a sign-in, so it can't tell a card from Link: words that fit both
+    return api._page("Payment method saved", "It is saved with Stripe and shows in Hear Church within a minute. "
+                                             "You can close this page.")
 
 
 @router.get("/api/hc/card/cancelled", response_class=HTMLResponse)
 async def card_cancelled():
-    return api._page("No card saved", "Nothing was saved. You can close this page.")
+    return api._page("Nothing saved", "No payment method was saved. You can close this page.")
 
 
 @router.post("/api/hc/card/remove")
@@ -242,6 +251,26 @@ async def card_remove(request: Request):
 
 
 # ------------------------------------------------------------------ 1-click top-up
+
+async def _charge(client, params: dict[str, Any], opts: dict[str, Any] | None) -> Any:
+    """Create the payment. An e-mail address Stripe refuses costs the church its receipt, not the payment."""
+    import stripe
+    try:
+        return await asyncio.to_thread(client.v1.payment_intents.create, params, opts)
+    except stripe.InvalidRequestError as e:
+        if e.code != "email_invalid" or "receipt_email" not in params:
+            raise
+        log.warning("stripe refused the receipt e-mail of customer %s: charging without it", params["customer"])
+        # the same key: a refused request doesn't use it up, and it can never pay twice
+        return await asyncio.to_thread(client.v1.payment_intents.create,
+                                       {k: v for k, v in params.items() if k != "receipt_email"}, opts)
+
+
+def _method_gone(e: Any) -> bool:
+    """Is this InvalidRequestError about the saved method itself (unknown or detached at Stripe)?"""
+    return (e.code == "resource_missing" and e.param == "payment_method"
+            or "detached from a Customer" in str(e))   # Stripe gives a detached method no code or param
+
 
 class TopUp(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
@@ -293,11 +322,17 @@ async def topup(request: Request, body: TopUp):
     opts = {"idempotency_key": f"hc-topup-{cong['id']}-{body.request_id}"} if body.request_id else None
     import stripe
     try:
-        pi = await asyncio.to_thread(client.v1.payment_intents.create, params, opts)
+        pi = await _charge(client, params, opts)
     except stripe.CardError as e:
         log.info("1-click top-up for %s declined: %s", cong["slug"], getattr(e, "code", None))
-        return JSONResponse({"error": "card_declined", "message": e.user_message or "Your card was declined."},
+        return JSONResponse({"error": "card_declined", "message": decline_reason(p, e.user_message or DECLINED)},
                             status_code=402)
+    except stripe.InvalidRequestError as e:
+        log.warning("1-click top-up for %s refused: %s", cong["slug"], e)
+        if not _method_gone(e):
+            raise HTTPException(502, "The payment didn't go through, and nothing was charged. Try again later.")
+        return JSONResponse({"error": "needs_checkout", "message": "Your saved payment method can't be charged any "
+                             "more: buy through the Stripe page instead."}, status_code=409)
     except Exception as e:
         log.warning("1-click top-up for %s failed: %s", cong["slug"], e)
         raise HTTPException(502, "Stripe didn't answer: try again in a minute.")
@@ -390,12 +425,17 @@ async def auto_topup(cid: int, now: float | None = None) -> str:
     day = int((now or time.time()) // 86400)
     import stripe
     try:
-        pi = await asyncio.to_thread(client.v1.payment_intents.create, params,
-                                     {"idempotency_key": f"hc-auto-{cid}-{day}"})
-    except stripe.StripeError as e:
+        pi = await _charge(client, params, {"idempotency_key": f"hc-auto-{cid}-{day}"})
+    except stripe.InvalidRequestError as e:   # its own message is for developers
+        log.warning("auto top-up for %s refused: %s", cong["slug"], e)
+        if not _method_gone(e):
+            return "failed: refused"   # not the church's doing: left on, tried again after the 24 h limit
+        await auto_failed(cid, None, "The saved payment method can't be charged any more.")
+        return "failed"
+    except stripe.CardError as e:
         pid = _g(getattr(e, "error", None), "payment_intent")
         await auto_failed(cid, _g(pid, "id") if pid is not None and not isinstance(pid, str) else pid,
-                          e.user_message or "The card was declined.")
+                          e.user_message or DECLINED)
         return "failed"
     except Exception as e:
         log.warning("auto top-up for %s: Stripe didn't answer: %s", cong["slug"], e)
@@ -415,15 +455,17 @@ async def auto_failed(cid: int, pi: str | None, why: str) -> None:
     p = h.db.payment_profile(cid)
     if not p["auto_topup"]:
         return
+    why = decline_reason(p, why)
     h.db.set_auto_topup(cid, False)
     if pi:
         h.db.set_auto_last_pi(cid, pi)
     cong = h.db.congregation(cid)
     log.info("auto top-up failed for %s; turned off", cong["slug"] if cong else cid)
     name = api.display_name(cong) if cong else "your congregation"
+    method = "saved Link" if p["card_brand"] == "link" else "card"
     await _email(cid, "Hear Church: automatic top-up didn't go through",
                  f"We tried to add credit for {name} automatically, but the payment didn't go through: {why}\n\n"
-                 "Automatic top-up is now off. Open Hear Church → Settings → Billing to check your card, buy credit "
+                 f"Automatic top-up is now off. Open Hear Church → Settings → Billing to check your {method}, buy credit "
                  "or turn automatic top-up on again.")
 
 
@@ -462,9 +504,10 @@ async def paid(pi_id: str, meta: dict[str, Any], cents: int, pm_id: str | None, 
     if created and meta.get("kind") == "auto":
         cong = h.db.congregation(cid)
         hours = int(meta.get("minutes") or 0) // 60
+        method = "Link" if h.db.payment_profile(cid)["card_brand"] == "link" else "card"
         await _email(cid, "Hear Church: credit added automatically",
                      f"Paid hours for {api.display_name(cong) if cong else 'your congregation'} were under 1, so we "
-                     f"charged your saved card ${cents / 100:.2f} for {hours} language-hours.\n\n"
+                     f"charged your saved {method} ${cents / 100:.2f} for {hours} language-hours.\n\n"
                      "You can turn automatic top-up off in Hear Church → Settings → Billing.")
 
 
@@ -479,7 +522,7 @@ async def payment_failed(pi: dict[str, Any]) -> dict[str, Any]:
     p = api._hear().db.payment_profile(cid)
     if p["auto_last_pi"] in (None, pi.get("id")):
         err = pi.get("last_payment_error") or {}
-        await auto_failed(cid, pi.get("id"), err.get("message") or "The card was declined.")
+        await auto_failed(cid, pi.get("id"), err.get("message") or DECLINED)
     return {"ok": True, "auto_topup": False}
 
 

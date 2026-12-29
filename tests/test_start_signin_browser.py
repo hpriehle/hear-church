@@ -13,11 +13,12 @@ from pathlib import Path
 
 import httpx
 import pytest
+import stripe
 
 pw = pytest.importorskip("playwright.sync_api")
 
 from test_accounts import FakeResend  # noqa: E402
-from test_cards_codes import new_code  # noqa: E402
+from test_cards_codes import DETACHED, new_code, save_card  # noqa: E402
 from test_hear import client, hear, server  # noqa: E402,F401  (fixtures)
 from test_stripe import keys  # noqa: E402,F401  (fixture)
 from test_web_account import fake  # noqa: E402,F401  (fixture)
@@ -362,6 +363,101 @@ def test_start_stops_on_a_bad_code_and_signs_up_without_one(size, with_card, pag
     finish_start(pg, hear)
     pg.wait_for_url("https://checkout.stripe.com/**" if with_card else "**/start/done")
     assert hear.db.by_slug("st-anne")["billing"] == "credits"
+
+
+@pytest.mark.parametrize("link", [False, True], ids=["card", "link"])
+@pytest.mark.parametrize("size", VIEWPORTS)
+def test_saved_method_is_named_on_start_and_account(size, link, page, hear, client, server, fake):  # noqa: F811
+    pg, base = page, f"http://localhost:{server}"
+    fill_start(pg, base, EMAIL)
+    finish_start(pg, hear)
+    pg.wait_for_url("**/start/done")
+    fake.link = link
+    save_card(client, hear, fake, hear.db.by_slug("st-anne"))
+    pg.goto(base + "/start/done")
+    pw.expect(pg.locator("#card-note")).to_have_text("Link saved." if link else "Card saved: visa ••4242.")
+    pg.goto(base + "/account#billing")
+    pw.expect(pg.locator("#card-row .grow")).to_have_text("Link" if link else "Visa ••4242 expires 12/30")
+    text = pg.inner_text("body")
+    assert not re.search(r"null|undefined|••(?!4242)", text), text
+
+
+REFUSED = "Your saved payment method can't be charged any more: buy through the Stripe page instead."
+
+
+@pytest.mark.parametrize("saved", [None, "card", "link"])
+@pytest.mark.parametrize("size", VIEWPORTS)
+def test_billing_texts_name_the_saved_method(size, saved, page, hear, client, server, fake):  # noqa: F811
+    pg, expect, base = page, pw.expect, f"http://localhost:{server}"
+    fill_start(pg, base, EMAIL)
+    finish_start(pg, hear)
+    pg.wait_for_url("**/start/done")
+    fake.link = saved == "link"
+    if saved:
+        save_card(client, hear, fake, hear.db.by_slug("st-anne"))
+    pg.goto(base + "/account?card=saved#billing")
+    link, billing = saved == "link", pg.locator("#billing")
+    expect(pg.locator("#buy-msg")).to_have_text(f"Your {'saved payment method' if link else 'card'} shows here within a minute.")
+    expect(pg.locator("#buy-hint")).to_have_text({
+        None: "Stripe's secure payment page opens. Hours don't expire.",
+        "card": "One click charges your saved card (Visa ••4242). Hours don't expire.",
+        "link": "One click charges your saved Link. Hours don't expire."}[saved])
+    expect(pg.locator("#auto-hint")).to_have_text(
+        f"After a meeting, when fewer than 1 paid language-hour is left, your {'Link' if link else 'card'} is charged "
+        "for this bundle (at most once a day). Off by default." if saved else "Save a card first.")
+    expect(billing.locator("h3").nth(1)).to_have_text("Link" if link else "Card")
+    expect(pg.locator("#card-row + .hint")).to_have_text(
+        "You sign in to Link on Stripe's secure page; Hear Church only saves that you use Link." if link else
+        "You enter the card on Stripe's secure page; Hear Church only sees its brand and last 4 digits.")
+    if not saved:
+        return
+    if link:
+        assert "card" not in billing.inner_text().lower()
+
+    # ---- the method was detached at Stripe: 1-click is refused, says why and opens Stripe's page
+    fake.error = stripe.InvalidRequestError(DETACHED, None)
+    held = []
+    pg.route("**/api/hc/checkout", lambda r: held.append(r))   # so the message can be read before the page changes
+    pg.click("#bundles button >> nth=0")
+    expect(pg.locator("#confirm-text")).to_have_text(
+        f"Buy 4 language-hours for $20 on {'Link' if link else 'Visa ••4242'}?")
+    pg.click("#confirm-yes")
+    expect(pg.locator("#buy-msg")).to_have_text(REFUSED)
+    for _ in range(100):
+        if held:
+            break
+        pg.wait_for_timeout(50)
+    held.pop().continue_()
+    pg.wait_for_url("https://checkout.stripe.com/**")
+    assert fake.of("session")[-1][1]["mode"] == "payment"
+    pg.unroute("**/api/hc/checkout")
+
+    # ---- and when that page can't open either, the page says so
+    pg.goto(base + "/account#billing")
+    pg.route("**/api/hc/checkout", lambda r: r.fulfill(status=502, json={"detail": "Stripe didn't answer."}))
+    pg.click("#bundles button >> nth=0")
+    pg.click("#confirm-yes")
+    expect(pg.locator("#buy-msg")).to_have_text("Stripe didn't answer.")
+
+    # ---- a decline: Stripe's words for a card, no "card" for Link
+    fake.error = stripe.CardError("Your card has insufficient funds.", None, "card_declined",
+                                  json_body={"error": {"message": "Your card has insufficient funds."}})
+    pg.click("#bundles button >> nth=0")
+    pg.click("#confirm-yes")
+    expect(pg.locator("#buy-msg")).to_have_text(
+        "The payment was declined: insufficient funds." if link else "Your card has insufficient funds.")
+    if link:
+        assert "card" not in billing.inner_text().lower()
+
+    # ---- remove: the question, its button, and the tab back to "nothing saved"
+    pg.click("#card-remove")
+    expect(pg.locator("#confirm-text")).to_have_text(
+        f"Remove the saved {'Link' if link else 'card'}? Buying opens Stripe's page again, and automatic top-up turns off.")
+    expect(pg.locator("#confirm-yes")).to_have_text("Remove Link" if link else "Remove card")
+    pg.click("#confirm-yes")
+    expect(pg.locator("#card-row")).to_contain_text("No card saved.")
+    expect(billing.locator("h3").nth(1)).to_have_text("Card")
+    expect(pg.locator("#auto-hint")).to_have_text("Save a card first.")
 
 
 @pytest.mark.parametrize("size", VIEWPORTS)
