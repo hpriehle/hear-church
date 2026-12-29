@@ -452,10 +452,11 @@ def _mock_http(monkeypatch, handler):
 
 
 async def test_nominatim_geocoder_policy_cache_and_failures(monkeypatch):
-    seen = []
+    seen, at = [], []
 
     def handler(req):
         seen.append(req)
+        at.append(time.monotonic())
         q = req.url.params["q"]
         if q == "boom":
             return httpx.Response(503)
@@ -468,10 +469,9 @@ async def test_nominatim_geocoder_policy_cache_and_failures(monkeypatch):
     assert seen[0].headers["user-agent"] == "HearChurch/1.0 (hearchurch.com)"
     assert seen[0].url.host == "nominatim.openstreetmap.org" and seen[0].url.params["limit"] == "1"
     assert await g.geocode("  1 MAIN st,  new york ") == (40.7128, -74.006) and len(seen) == 1   # cached
-    t0 = time.monotonic()
     assert await g.geocode("nowhere") is None            # not found is cached too
     assert await g.geocode("nowhere") is None and len(seen) == 2
-    assert time.monotonic() - t0 >= 0.19                 # at most one request per interval
+    assert at[1] - at[0] >= 0.17                         # at most one request per interval (0.2 s, less two 15 ms Windows clock ticks)
     assert await g.geocode("boom") is None               # a provider error gives None...
     assert await g.geocode("boom") is None and len(seen) == 4   # ...and is not cached, so it can be retried
     assert await g.geocode("x") is None and len(seen) == 4      # too short to ask about
