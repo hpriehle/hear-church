@@ -221,6 +221,58 @@ async def test_download_progress_counts_bytes_as_they_arrive(tmp_path, monkeypat
     assert [x.state for x in p.items.values()] == ["ready", "ready"]
 
 
+async def test_a_retried_download_does_not_show_the_failed_attempts_bytes(tmp_path, monkeypatch):
+    from app import packages
+
+    monkeypatch.setattr("huggingface_hub.constants.HF_HUB_CACHE", str(tmp_path))
+    monkeypatch.setattr(packages, "_hf_cached", lambda repo, only=(): False)
+    attempts, go_on = [], threading.Event()
+
+    def fake_snapshot(repo, tqdm_class, **kw):
+        bar = tqdm_class(total=0, unit="B", disable=True)
+        attempts.append(bar)
+        if len(attempts) == 1:
+            bar.update(600_000_000)
+            raise OSError("line cut")
+        bar.update(5_000_000)
+        assert go_on.wait(10)
+
+    monkeypatch.setattr("huggingface_hub.snapshot_download", fake_snapshot)
+    p = packages.Packages("org/speech")
+    speech = p.wanted([])[0]
+    await p.status([])
+    p.download_missing([])
+    await speech.task
+    assert (await p.status([]))[0]["state"] == "failed"
+    p.download_missing([])
+    assert p._done_bytes(speech) == 0                                           # before the new task has run at all
+    try:
+        async with asyncio.timeout(10):
+            while len(attempts) < 2 or not (await p.status([]))[0]["done_mb"]:
+                await asyncio.sleep(0.01)
+        assert (await p.status([]))[0]["done_mb"] == 5.0
+    finally:
+        go_on.set()
+    await speech.task
+
+
+async def test_a_failed_download_ends_its_leftover_streams_unless_another_is_running(tmp_path, monkeypatch):
+    from app import packages
+
+    monkeypatch.setattr("huggingface_hub.constants.HF_HUB_CACHE", str(tmp_path))
+    aborts = []
+    monkeypatch.setattr("huggingface_hub.utils._xet.abort_xet_session", lambda: aborts.append(1))
+    monkeypatch.setattr("huggingface_hub.snapshot_download", lambda repo, **kw: (_ for _ in ()).throw(OSError("line cut")))
+    p = packages.Packages("org/speech")
+    speech = p.wanted([])[0]
+    other = p.items["wo"] = packages.Package("wo", "wo", size_mb=100, state="downloading", hf_repos=("org/voice",))
+    await p._download(speech)
+    assert speech.state == "failed" and not aborts
+    other.state = "failed"
+    await p._download(speech)
+    assert speech.state == "failed" and aborts == [1]
+
+
 def test_local_sharing_lets_in_only_this_meetings_key(monkeypatch):
     from fastapi.testclient import TestClient
 

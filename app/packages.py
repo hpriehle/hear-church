@@ -258,7 +258,7 @@ class Packages:
     async def status(self, languages: list[str]) -> list[dict[str, Any]]:
         for p in self.wanted(languages):
             if p.state == "downloading":
-                p.done_bytes = max(p.done_bytes, await asyncio.to_thread(self._done_bytes, p))
+                p.done_bytes = await asyncio.to_thread(self._done_bytes, p)
             else:
                 p.state = "ready" if await asyncio.to_thread(self._present, p) else ("failed" if p.error else "missing")
         return [p.public() for p in self.wanted(languages)]
@@ -344,11 +344,11 @@ class Packages:
                 continue
             if p.state in ("missing", "failed") and (p.task is None or p.task.done()):
                 p.state, p.error, p.done_bytes = "downloading", "", 0
+                p.hf_had, p.hf_bars = 0, []   # here, not in the task: status() may run first, and read the failed attempt
                 p.task = asyncio.create_task(self._download(p))
 
     async def _download(self, p: Package) -> None:
         try:
-            p.hf_bars = []
             p.hf_had = await asyncio.to_thread(lambda: sum(map(_bytes_complete, p.hf_repos + p.hf_extra)))
             if p.model:
                 archive = wolof_asr.MODELS_DIR / f'{p.model["id"]}.tar.gz'
@@ -380,7 +380,13 @@ class Packages:
             log.info("downloaded %s", p.name)
             if self.on_ready:
                 self.on_ready()
-        except Exception as e:  # try again later: the Hugging Face cache keeps what already arrived
+        except Exception as e:  # try again later: the Hugging Face cache keeps the files that were finished
+            if p.hf_repos and not any(o.hf_repos and o.state == "downloading" for o in self.items.values() if o is not p):
+                # hf-xet leaves the failed file's other streams running, and they would take the line from the next
+                # try. This ends every xet download, so not while another package has one; before "failed" is shown.
+                from huggingface_hub.utils._xet import abort_xet_session
+
+                await asyncio.to_thread(abort_xet_session)
             p.state, p.error = "failed", str(e)[:200] or type(e).__name__
             log.warning("download of %s failed: %s", p.name, p.error)
 
