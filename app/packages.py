@@ -160,14 +160,27 @@ def _bytes_complete(repo: str) -> int:
     return sum(os.path.getsize(f) for f in files if os.path.exists(f))
 
 
-def _clear_half_files(repo: str) -> bool:
-    """Delete what a download that was killed left in a repo: every try writes its own <etag>.<random>.incomplete, so
-    it is never used again. False if one is still being written: its download holds the file's lock."""
+HALF_FILE = re.compile(r"(.+?)(\.[0-9a-f]{8})?\.incomplete")   # <etag>.<random>.incomplete; older versions: no random
+
+
+def _etags(repo: str, only: tuple[str, ...] = ()) -> set[str]:
+    """What the store calls the files we download from a repo, from the file lists snapshot_download saves there."""
+    from huggingface_hub._tree_cache import read_tree_cache   # get_cached_repo_tree leaves out the sha256
+
+    folder = _hf_dir(repo)
+    return {e.lfs_sha256 or e.blob_id for t in (folder / "trees").glob("*.json")
+            for name, e in (read_tree_cache(str(folder), t.stem) or {}).items() if not only or name in only}
+
+
+def _clear_half_files(repo: str, only: tuple[str, ...] = ()) -> bool:
+    """Delete what a killed download of our files (just `only`, if given) left in a repo: every try writes its own
+    <etag>.<random>.incomplete, so it is never used again. Any other half file is another program's, and stays.
+    False if one of ours is still being written: its download holds the file's lock."""
     from huggingface_hub.utils import WeakFileLock
 
-    folder, idle = _hf_dir(repo), True
+    folder, ours, idle = _hf_dir(repo), _etags(repo, only), True
     for f in (folder / "blobs").glob("*.incomplete"):
-        if m := re.fullmatch(r"(.+)\.[0-9a-f]{8}\.incomplete", f.name):
+        if (m := HALF_FILE.fullmatch(f.name)) and m[2] and m[1] in ours:
             try:
                 with WeakFileLock(folder.parent / ".locks" / folder.name / f"{m[1]}.lock", timeout=0.1):
                     f.unlink(missing_ok=True)
@@ -177,23 +190,31 @@ def _clear_half_files(repo: str) -> bool:
 
 
 def _delete_repo(repo: str, only: tuple[str, ...] = ()) -> None:
-    """Delete a repo (just the files of `only`, if another program added more to it) and the files in the store all
-    repos share (hub/blobs) that no other repo links to."""
-    from huggingface_hub import DeleteCacheStrategy, scan_cache_dir
+    """Delete a repo (just our files, if another program has more in it, finished or half) and the files in the store
+    all repos share (hub/blobs) that no other repo links to."""
+    from huggingface_hub import DeleteCacheStrategy, _tree_cache
 
     folder = _hf_dir(repo)
     if not folder.exists():
         return
-    if only:
-        cache = scan_cache_dir(folder.parent)
-        files = {f for r in cache.repos if (r.repo_type, r.repo_id) == ("model", repo) for v in r.revisions for f in v.files}
-        ours = {f for f in files if f.file_name in only}
-        if ours != files:
-            cache.delete_files(*ours).execute()
-            return
-    # Built here, not by scan_cache_dir, which leaves out a repo whose download was cut short.
-    DeleteCacheStrategy(expected_freed_size=0, blobs=frozenset(), refs=frozenset(), snapshots=frozenset(),
-                        repos=frozenset({folder}), cache_dir=folder.parent).execute()
+    # Listed here, not by scan_cache_dir, which leaves out a repo whose download was cut short.
+    links = {f for f in (folder / "snapshots").rglob("*") if not f.is_dir()}
+    ours = {f for f in links if not only or f.name in only}
+    etags = _etags(repo, only)
+    foreign_half = any((m := HALF_FILE.fullmatch(f.name)) and m[1] not in etags
+                       for f in (folder / "blobs").glob("*.incomplete"))
+    whole = ours == links and not foreign_half
+
+    def blobs(files: set[Path]) -> set[Path]:   # one hop: the repo's own link into the shared store, not the store's file
+        return {Path(os.path.abspath(f.parent / os.readlink(f))) for f in files if f.is_symlink()}
+
+    DeleteCacheStrategy(expected_freed_size=0, refs=frozenset(), snapshots=frozenset(),
+                        repos=frozenset({folder} if whole else ()), files=frozenset(() if whole else ours),
+                        blobs=frozenset(() if whole else blobs(ours) - blobs(links - ours)),
+                        cache_dir=folder.parent).execute()
+    if whole:   # it remembers the file lists, and would not save them again with the next download
+        with _tree_cache._IN_MEMORY_TREE_CACHE_LOCK:
+            _tree_cache._IN_MEMORY_TREE_CACHE.clear()
 
 
 def _hf_download(p: Package, repo: str, only: tuple[str, ...] = ()) -> None:
@@ -299,7 +320,7 @@ class Packages:
                 was = p.state
                 p.state = "ready" if await asyncio.to_thread(self._present, p) else ("failed" if p.error else "missing")
                 if p.state == "ready" and was != "ready":   # left by a version that did not clear them
-                    await asyncio.to_thread(lambda: [_clear_half_files(r) for r in p.hf_repos + p.hf_extra])
+                    await asyncio.to_thread(lambda: [_clear_half_files(r, p.hf_only) for r in p.hf_repos + p.hf_extra])
         return [p.public() for p in self.wanted(languages)]
 
     @staticmethod
@@ -367,7 +388,7 @@ class Packages:
     def _delete(self, p: Package) -> None:
         others = self._others_in_use(p)
         shared = {r for o in others for r in o.hf_repos + o.hf_extra}
-        idle = {repo: _clear_half_files(repo) for repo in p.hf_repos + p.hf_extra}
+        idle = {repo: _clear_half_files(repo, p.hf_only) for repo in p.hf_repos + p.hf_extra}
         if not all(idle[repo] for repo in idle if repo not in shared):   # by another program, or a try that just failed
             raise ValueError(f"{p.name} is still downloading: wait for it to finish, then remove it.")
         if p.model:
@@ -421,7 +442,7 @@ class Packages:
                 except Exception as e:   # optional: the package is ready without it
                     log.warning("optional %s of %s not downloaded: %s", repo, p.name, e)
             for repo in p.hf_repos + p.hf_extra:
-                await asyncio.to_thread(_clear_half_files, repo)
+                await asyncio.to_thread(_clear_half_files, repo, p.hf_only)
             if p.g2pw and not (G2PW_DIR / "g2pw.onnx").exists():
                 archive = PIPER_DIR / "g2pw.tar.gz"
                 await _fetch(G2PW_URL, archive)

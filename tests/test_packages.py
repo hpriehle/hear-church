@@ -223,6 +223,13 @@ def _packs(**repos):
     return packs
 
 
+def _listing(repo, **etags):
+    """The file list snapshot_download saves in a repo before it downloads anything: file name -> etag."""
+    from huggingface_hub._tree_cache import TreeCacheEntry, write_tree_cache
+
+    write_tree_cache(str(pk._hf_dir(repo)), "c" * 40, {n: TreeCacheEntry(1, "git-sha", e, 1) for n, e in etags.items()})
+
+
 def _half(repo, etag="etag-big", tag="0123abcd"):
     half = pk._hf_dir(repo) / "blobs" / f"{etag}.{tag}.incomplete"
     half.parent.mkdir(parents=True, exist_ok=True)
@@ -265,6 +272,7 @@ async def test_half_files_go_unless_their_download_is_running(hub):
     hub("org/voice", "model", b"voice")
     dead, running, old_style = _half("org/voice"), _half("org/voice", "etag-two"), pk._hf_dir("org/voice") / "blobs" / "e.incomplete"
     old_style.write_bytes(b"resumable by an older huggingface_hub: not ours to judge")
+    _listing("org/voice", model="etag-big", vocoder="etag-two", extra="e")
     packs = _packs(wo=("org/voice",))
     packs.items["wo"].state = "unknown"
     locks = pk._hf_dir("org/voice").parent / ".locks" / pk._hf_dir("org/voice").name
@@ -283,6 +291,7 @@ async def test_removal_keeps_the_half_file_of_another_packages_download(hub):
 
     voice = hub("org/voice", "model", b"voice")
     half = _half("org/vocoder")
+    _listing("org/vocoder", model="etag-big")
     packs = _packs(wo=("org/voice", "org/vocoder"), xx=("org/vocoder",))
     packs.items["xx"].state = "downloading"
     folder = pk._hf_dir("org/vocoder")
@@ -293,10 +302,43 @@ async def test_removal_keeps_the_half_file_of_another_packages_download(hub):
 
 async def test_a_finished_download_clears_what_a_killed_one_left(hub, monkeypatch):
     dead = _half("org/voice")
+    _listing("org/voice", model="etag-big")
     monkeypatch.setattr("huggingface_hub.snapshot_download", lambda repo, **kw: hub(repo, "model", b"voice"))
     packs = _packs(wo=("org/voice",))
     await packs._download(packs.items["wo"])
     assert packs.items["wo"].state == "ready" and not dead.exists()
+
+
+@pytest.mark.parametrize("cut_short", [False, True])
+@pytest.mark.parametrize("running", [False, True])
+async def test_another_programs_half_file_in_a_shared_repo_survives(hub, running, cut_short):
+    from contextlib import nullcontext
+
+    from huggingface_hub.utils import WeakFileLock
+
+    vocab = hub("org/bert", "vocab.txt", b"vocab")
+    _listing("org/bert", **{"vocab.txt": "etag-vocab", "weights": "etag-weights"})
+    ours, weights, unknown = _half("org/bert", "etag-vocab"), _half("org/bert", "etag-weights"), _half("org/bert", "etag-?")
+    folder = pk._hf_dir("org/bert")
+    if cut_short:   # their download is of a newer version, none of it finished: scan_cache_dir skips such a repo
+        (folder / "refs" / "main").write_text("d" * 40)
+    packs = _packs(zh=("org/bert",))
+    packs.items["zh"].hf_only, packs.items["zh"].state = ("vocab.txt",), "unknown"
+    with WeakFileLock(folder.parent / ".locks" / folder.name / "etag-weights.lock") if running else nullcontext():
+        assert (await packs.status(["zh"]))[1]["state"] == "ready"
+        assert not ours.exists() and weights.exists() and unknown.exists()
+        await packs.remove("zh")
+    assert not vocab.exists() and weights.read_bytes() == b"half" and unknown.exists()
+    assert (await packs.status(["zh"]))[1]["state"] == "missing"
+
+
+async def test_the_file_list_is_saved_again_after_a_removal(hub):
+    from huggingface_hub._tree_cache import read_tree_cache
+
+    hub("org/voice", "model", b"voice")
+    _listing("org/voice", model="etag-big")
+    await _packs(wo=("org/voice",)).remove("wo")
+    assert read_tree_cache(str(pk._hf_dir("org/voice")), "c" * 40) is None   # so snapshot_download fetches and saves it
 
 
 def test_a_models_count_stays_up_once_its_archive_is_unpacked_and_deleted(hub):
