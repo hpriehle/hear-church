@@ -120,6 +120,7 @@ def install(archive: Path, entry: dict[str, Any]) -> None:
 
 def remove(entry: dict[str, Any]) -> None:
     shutil.rmtree(model_dir(entry), ignore_errors=True)
+    shutil.rmtree(model_dir(entry).with_name(entry["id"] + ".unpacking"), ignore_errors=True)
     for f in MODELS_DIR.glob(entry["id"] + ".tar.gz*"):
         f.unlink(missing_ok=True)
 

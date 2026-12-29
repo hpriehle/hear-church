@@ -274,10 +274,25 @@ def test_chinese_model_with_a_bad_checksum_is_not_installed(tmp_path, monkeypatc
     assert not archive.exists() and not (tmp_path / "g2pW").exists()
 
 
-def test_removing_one_language_keeps_libraries_the_other_needs(monkeypatch):
+def test_removing_one_language_keeps_libraries_the_other_needs(tmp_path, monkeypatch):
     monkeypatch.setattr(packages, "_libs", lambda: {"id": "x", "size": 1, "url": "", "sha256": ""})
-    zh = packages.package_for("zh", "")
+    monkeypatch.setattr(packages, "LIBS_DIR", tmp_path)
+    monkeypatch.setattr(packages, "PIPER_DIR", tmp_path / "piper")
+    monkeypatch.setattr(packages, "G2PW_DIR", tmp_path / "piper" / "g2pW")
+    monkeypatch.setattr("huggingface_hub.constants.HF_HUB_CACHE", str(tmp_path / "hub"))
+    monkeypatch.setattr("app.wolof_voice.onnx_voice", lambda: False)
+    (tmp_path / "x").mkdir()
+    half = tmp_path / "x.tar.gz.part"
+    half.write_text("x")
+    ps = packages.Packages()
+    zh, wo = ps.wanted(["zh", "wo"])[1:]
     monkeypatch.setattr(packages.Packages, "_present", staticmethod(lambda p: p.id == "wo"))
-    assert packages._libs_used_by_another(zh)
+    ps._delete(zh)
+    assert (tmp_path / "x").is_dir()
     monkeypatch.setattr(packages.Packages, "_present", staticmethod(lambda p: False))
-    assert not packages._libs_used_by_another(zh)
+    wo.state = "downloading"
+    ps._delete(zh)
+    assert (tmp_path / "x").is_dir() and half.exists()
+    wo.state = "missing"
+    ps._delete(zh)
+    assert not (tmp_path / "x").exists() and not half.exists()

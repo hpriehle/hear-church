@@ -181,3 +181,119 @@ def test_download_endpoint_adds_languages_with_replaced_voices(tmp_path, monkeyp
     from fastapi.testclient import TestClient
     r = TestClient(main.app).post("/api/packages/download", json={"languages": ["fr"]})
     assert r.status_code == 200 and seen == [["fr", "en"]]
+
+
+# ---- removing a language frees its Hugging Face files (hub/blobs is one store all repos link into)
+
+@pytest.fixture
+def hub(tmp_path, monkeypatch):
+    """An empty Hugging Face cache, and add(repo, name, content) laying a file out in it as a real download does."""
+    from huggingface_hub.utils import _shared_blobs as store
+
+    cache = tmp_path / "hub"
+    cache.mkdir()
+    monkeypatch.setattr("huggingface_hub.constants.HF_HUB_CACHE", str(cache))
+    for name, folder in (("PIPER_DIR", "piper"), ("G2PW_DIR", "piper/g2pW"), ("LIBS_DIR", "libs")):
+        monkeypatch.setattr(pk, name, tmp_path / folder)
+    monkeypatch.setattr(pk.wolof_asr, "MODELS_DIR", tmp_path / "models")
+
+    def installed(repo, only=()):
+        files = [f for f in (pk._hf_dir(repo) / "snapshots").glob("*/*") if f.exists()]
+        return bool(files) and set(only) <= {f.name for f in files}
+    monkeypatch.setattr(pk, "_hf_cached", installed)
+
+    def add(repo, name, content):
+        folder, sha = pk._hf_dir(repo), hashlib.sha256(content).hexdigest()
+        blob, link = folder / "blobs" / f"etag-{sha}", folder / "snapshots" / ("c" * 40) / name
+        for d in (blob.parent, link.parent, folder / "refs"):
+            d.mkdir(parents=True, exist_ok=True)
+        (folder / "refs" / "main").write_text("c" * 40)
+        how = {"blob_path": str(blob), "xet_hash": sha, "cache_dir": cache, "expected_size": len(content)}
+        if not store.try_link_from_shared_store(**how):
+            blob.write_bytes(content)
+            assert store.publish_blob_to_shared_store(**how)
+        link.symlink_to(Path("../../blobs") / blob.name)
+        return store.shared_blob_path(cache, sha)
+    return add
+
+
+def _packs(**repos):
+    packs = pk.Packages("org/speech")
+    packs.items = {c: pk.Package(c, c, 1, hf_repos=r, state="ready") for c, r in repos.items()}
+    return packs
+
+
+def _half(repo, etag="etag-big", tag="0123abcd"):
+    half = pk._hf_dir(repo) / "blobs" / f"{etag}.{tag}.incomplete"
+    half.parent.mkdir(parents=True, exist_ok=True)
+    half.write_bytes(b"half")
+    return half
+
+
+async def test_removal_frees_the_file_in_the_shared_store(hub):
+    ours, foreign = hub("org/voice", "model", b"voice"), hub("other/app", "model", b"not ours")
+    await _packs(wo=("org/voice",)).remove("wo")
+    assert not ours.exists() and not pk._hf_dir("org/voice").exists()
+    assert foreign.read_bytes() == b"not ours"
+
+
+async def test_a_file_or_repo_another_package_uses_survives(hub):
+    same = hub("org/voice", "model", b"same bytes")
+    assert hub("org/voice2", "model", b"same bytes") == same
+    vocoder = hub("org/vocoder", "model", b"vocoder")
+    packs = _packs(wo=("org/voice", "org/vocoder"), xx=("org/voice2", "org/vocoder"))
+    await packs.remove("wo")
+    assert same.read_bytes() == b"same bytes" and vocoder.read_bytes() == b"vocoder"
+    assert (pk._hf_dir("org/voice2") / "snapshots" / ("c" * 40) / "model").read_bytes() == b"same bytes"
+    assert [p["state"] for p in await packs.status(["wo", "xx"])][1:] == ["missing", "ready"]
+    await packs.remove("xx")
+    assert not same.exists() and not vocoder.exists()
+
+
+async def test_files_another_program_added_to_a_repo_survive(hub):
+    vocab, weights = hub("org/bert", "vocab.txt", b"vocab"), hub("org/bert", "weights", b"weights")
+    packs = _packs(zh=("org/bert",))
+    packs.items["zh"].hf_only = ("vocab.txt",)
+    await packs.remove("zh")
+    assert not vocab.exists() and weights.read_bytes() == b"weights"
+    assert (await packs.status(["zh"]))[1]["state"] == "missing"
+
+
+async def test_half_files_go_unless_their_download_is_running(hub):
+    from huggingface_hub.utils import WeakFileLock
+
+    hub("org/voice", "model", b"voice")
+    dead, running, old_style = _half("org/voice"), _half("org/voice", "etag-two"), pk._hf_dir("org/voice") / "blobs" / "e.incomplete"
+    old_style.write_bytes(b"resumable by an older huggingface_hub: not ours to judge")
+    packs = _packs(wo=("org/voice",))
+    packs.items["wo"].state = "unknown"
+    locks = pk._hf_dir("org/voice").parent / ".locks" / pk._hf_dir("org/voice").name
+    with WeakFileLock(locks / "etag-two.lock"):
+        assert (await packs.status(["wo"]))[1]["state"] == "ready"
+        assert not dead.exists() and running.exists() and old_style.exists()
+        with pytest.raises(ValueError, match="still downloading"):
+            await packs.remove("wo")
+        assert running.exists() and (await packs.status(["wo"]))[1]["state"] == "ready"
+    await packs.remove("wo")
+    assert not running.exists() and not pk._hf_dir("org/voice").exists()
+
+
+async def test_removal_keeps_the_half_file_of_another_packages_download(hub):
+    from huggingface_hub.utils import WeakFileLock
+
+    voice = hub("org/voice", "model", b"voice")
+    half = _half("org/vocoder")
+    packs = _packs(wo=("org/voice", "org/vocoder"), xx=("org/vocoder",))
+    packs.items["xx"].state = "downloading"
+    folder = pk._hf_dir("org/vocoder")
+    with WeakFileLock(folder.parent / ".locks" / folder.name / "etag-big.lock"):
+        await packs.remove("wo")
+    assert half.exists() and not voice.exists()
+
+
+async def test_a_finished_download_clears_what_a_killed_one_left(hub, monkeypatch):
+    dead = _half("org/voice")
+    monkeypatch.setattr("huggingface_hub.snapshot_download", lambda repo, **kw: hub(repo, "model", b"voice"))
+    packs = _packs(wo=("org/voice",))
+    await packs._download(packs.items["wo"])
+    assert packs.items["wo"].state == "ready" and not dead.exists()

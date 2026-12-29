@@ -20,6 +20,7 @@ import importlib
 import json
 import logging
 import os
+import re
 import shutil
 import sys
 import tarfile
@@ -78,7 +79,6 @@ G2PW_DIR = PIPER_DIR / "g2pW"   # where PiperVoice.load(download_dir=PIPER_DIR) 
 G2PW_TABLES = Path(__file__).parent / "tts" / "g2pw_data"   # from the g2pW package, which would pull in transformers
 BERT_TOKENIZER = "bert-base-chinese"
 BERT_TOKENIZER_FILES = ("vocab.txt", "tokenizer_config.json", "config.json", "tokenizer.json")
-LIBS_USERS = ("wo", "zh")       # these two share the downloaded libraries (the tokenizer needs transformers)
 # Download sizes in MB (measured), shown before a download starts and used for its progress.
 # The speech figure is the mlx model; Intel Macs use the smaller CPU model (FASTER_WHISPER_MB).
 FASTER_WHISPER_MB = 486
@@ -158,6 +158,42 @@ def _bytes_complete(repo: str) -> int:
     files = {os.path.realpath(os.path.join(root, f))
              for root, _dirs, names in os.walk(_hf_dir(repo) / "snapshots") for f in names}
     return sum(os.path.getsize(f) for f in files if os.path.exists(f))
+
+
+def _clear_half_files(repo: str) -> bool:
+    """Delete what a download that was killed left in a repo: every try writes its own <etag>.<random>.incomplete, so
+    it is never used again. False if one is still being written: its download holds the file's lock."""
+    from huggingface_hub.utils import WeakFileLock
+
+    folder, idle = _hf_dir(repo), True
+    for f in (folder / "blobs").glob("*.incomplete"):
+        if m := re.fullmatch(r"(.+)\.[0-9a-f]{8}\.incomplete", f.name):
+            try:
+                with WeakFileLock(folder.parent / ".locks" / folder.name / f"{m[1]}.lock", timeout=0.1):
+                    f.unlink(missing_ok=True)
+            except OSError:   # includes the lock's Timeout
+                idle = False
+    return idle
+
+
+def _delete_repo(repo: str, only: tuple[str, ...] = ()) -> None:
+    """Delete a repo (just the files of `only`, if another program added more to it) and the files in the store all
+    repos share (hub/blobs) that no other repo links to."""
+    from huggingface_hub import DeleteCacheStrategy, scan_cache_dir
+
+    folder = _hf_dir(repo)
+    if not folder.exists():
+        return
+    if only:
+        cache = scan_cache_dir(folder.parent)
+        files = {f for r in cache.repos if (r.repo_type, r.repo_id) == ("model", repo) for v in r.revisions for f in v.files}
+        ours = {f for f in files if f.file_name in only}
+        if ours != files:
+            cache.delete_files(*ours).execute()
+            return
+    # Built here, not by scan_cache_dir, which leaves out a repo whose download was cut short.
+    DeleteCacheStrategy(expected_freed_size=0, blobs=frozenset(), refs=frozenset(), snapshots=frozenset(),
+                        repos=frozenset({folder}), cache_dir=folder.parent).execute()
 
 
 def _hf_download(p: Package, repo: str, only: tuple[str, ...] = ()) -> None:
@@ -260,7 +296,10 @@ class Packages:
             if p.state == "downloading":
                 p.done_bytes = await asyncio.to_thread(self._done_bytes, p)
             else:
+                was = p.state
                 p.state = "ready" if await asyncio.to_thread(self._present, p) else ("failed" if p.error else "missing")
+                if p.state == "ready" and was != "ready":   # left by a version that did not clear them
+                    await asyncio.to_thread(lambda: [_clear_half_files(r) for r in p.hf_repos + p.hf_extra])
         return [p.public() for p in self.wanted(languages)]
 
     @staticmethod
@@ -319,19 +358,33 @@ class Packages:
         p.state, p.error, p.done_bytes = "missing", "", 0
         log.info("removed %s", p.name)
 
-    @staticmethod
-    def _delete(p: Package) -> None:
+    def _others_in_use(self, p: Package) -> list[Package]:
+        """The other packages that are installed or downloading: what they share with p must stay."""
+        known = {c: package_for(c, self.stt_model, self.asr_runtime)
+                 for c in ("speech", wolof_asr.PACKAGE_ID, "wo", *PIPER_VOICES)} | self.items
+        return [o for c, o in known.items() if o and c != p.id and (o.state == "downloading" or self._present(o))]
+
+    def _delete(self, p: Package) -> None:
+        others = self._others_in_use(p)
+        shared = {r for o in others for r in o.hf_repos + o.hf_extra}
+        idle = {repo: _clear_half_files(repo) for repo in p.hf_repos + p.hf_extra}
+        if not all(idle[repo] for repo in idle if repo not in shared):   # by another program, or a try that just failed
+            raise ValueError(f"{p.name} is still downloading: wait for it to finish, then remove it.")
         if p.model:
             wolof_asr.remove(p.model)
-        for repo in p.hf_repos + p.hf_extra:
-            shutil.rmtree(_hf_dir(repo), ignore_errors=True)
+        for repo in idle:
+            if repo not in shared:
+                _delete_repo(repo, p.hf_only)
         if p.g2pw:
             shutil.rmtree(G2PW_DIR, ignore_errors=True)
+            shutil.rmtree(G2PW_DIR.with_name("g2pW.part"), ignore_errors=True)
             for name in ("g2pw.tar.gz", "g2pw.tar.gz.part"):
                 (PIPER_DIR / name).unlink(missing_ok=True)
-        if p.libs and not _libs_used_by_another(p):
-            shutil.rmtree(LIBS_DIR / p.libs["id"], ignore_errors=True)
-            (LIBS_DIR / f'{p.libs["id"]}.tar.gz').unlink(missing_ok=True)
+        if p.libs and not any(o.libs for o in others):
+            for name in (p.libs["id"], f'{p.libs["id"]}.unpacking'):
+                shutil.rmtree(LIBS_DIR / name, ignore_errors=True)
+            for name in (f'{p.libs["id"]}.tar.gz', f'{p.libs["id"]}.tar.gz.part'):
+                (LIBS_DIR / name).unlink(missing_ok=True)
         for v in p.piper_voices:
             for _, dest in _piper_files(v):
                 dest.unlink(missing_ok=True)
@@ -367,6 +420,8 @@ class Packages:
                     await asyncio.to_thread(_hf_download, p, repo)
                 except Exception as e:   # optional: the package is ready without it
                     log.warning("optional %s of %s not downloaded: %s", repo, p.name, e)
+            for repo in p.hf_repos + p.hf_extra:
+                await asyncio.to_thread(_clear_half_files, repo)
             if p.g2pw and not (G2PW_DIR / "g2pw.onnx").exists():
                 archive = PIPER_DIR / "g2pw.tar.gz"
                 await _fetch(G2PW_URL, archive)
@@ -401,12 +456,6 @@ async def _fetch(url: str, dest: Path) -> None:
                 async for chunk in r.aiter_bytes(1 << 16):
                     f.write(chunk)
     part.replace(dest)
-
-
-def _libs_used_by_another(p: Package) -> bool:
-    """Whether another language's installed voice still needs the libraries p would delete."""
-    others = (package_for(code, "") for code in LIBS_USERS if code != p.id)
-    return any(o and Packages._present(o) for o in others)
 
 
 def _unpack_g2pw(archive: Path) -> None:
