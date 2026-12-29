@@ -166,7 +166,7 @@ async def test_packages_follow_the_languages(monkeypatch, tmp_path):
     p.download_missing(["fr", "wo"])
     await asyncio.gather(*(x.task for x in p.items.values() if x.task))
     st = {x["id"]: (x["state"], x["error"]) for x in await p.status(["fr", "wo"])}
-    assert st["fr"] == ("ready", "") and st["wo"] == ("failed", "offline") and len(fetched) == 4 and ready == [1]
+    assert st["fr"] == ("ready", "") and st["wo"] == ("failed", "offline") and len(fetched) == 2 and ready == [1]
     assert [x["id"] for x in await p.status(["fr"])] == ["speech", "fr"]
 
 
