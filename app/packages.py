@@ -163,13 +163,18 @@ def _bytes_complete(repo: str) -> int:
 HALF_FILE = re.compile(r"(.+?)(\.[0-9a-f]{8})?\.incomplete")   # <etag>.<random>.incomplete; older versions: no random
 
 
+def _commit(repo: str) -> str:
+    """The version of a repo we download (main). Any other version in the store is another program's."""
+    ref = _hf_dir(repo) / "refs" / "main"
+    return ref.read_text().strip() if ref.exists() else ""
+
+
 def _etags(repo: str, only: tuple[str, ...] = ()) -> set[str]:
-    """What the store calls the files we download from a repo, from the file lists snapshot_download saves there."""
+    """What the store calls the files we download from a repo, from the file list snapshot_download saves there."""
     from huggingface_hub._tree_cache import read_tree_cache   # get_cached_repo_tree leaves out the sha256
 
-    folder = _hf_dir(repo)
-    return {e.lfs_sha256 or e.blob_id for t in (folder / "trees").glob("*.json")
-            for name, e in (read_tree_cache(str(folder), t.stem) or {}).items() if not only or name in only}
+    files = read_tree_cache(str(_hf_dir(repo)), _commit(repo)) or {}
+    return {e.lfs_sha256 or e.blob_id for name, e in files.items() if not only or name in only}
 
 
 def _clear_half_files(repo: str, only: tuple[str, ...] = ()) -> bool:
@@ -199,7 +204,8 @@ def _delete_repo(repo: str, only: tuple[str, ...] = ()) -> None:
         return
     # Listed here, not by scan_cache_dir, which leaves out a repo whose download was cut short.
     links = {f for f in (folder / "snapshots").rglob("*") if not f.is_dir()}
-    ours = {f for f in links if not only or f.name in only}
+    main = folder / "snapshots" / (_commit(repo) or "none")
+    ours = {f for f in links if main in f.parents and (not only or f.name in only)}
     etags = _etags(repo, only)
     foreign_half = any((m := HALF_FILE.fullmatch(f.name)) and m[1] not in etags
                        for f in (folder / "blobs").glob("*.incomplete"))

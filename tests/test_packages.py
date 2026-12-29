@@ -223,11 +223,13 @@ def _packs(**repos):
     return packs
 
 
-def _listing(repo, **etags):
-    """The file list snapshot_download saves in a repo before it downloads anything: file name -> etag."""
+def _listing(repo, commit="c" * 40, ref="main", **etags):
+    """The file list and ref snapshot_download saves in a repo before it downloads anything: file name -> etag."""
     from huggingface_hub._tree_cache import TreeCacheEntry, write_tree_cache
 
-    write_tree_cache(str(pk._hf_dir(repo)), "c" * 40, {n: TreeCacheEntry(1, "git-sha", e, 1) for n, e in etags.items()})
+    write_tree_cache(str(pk._hf_dir(repo)), commit, {n: TreeCacheEntry(1, "git-sha", e, 1) for n, e in etags.items()})
+    (pk._hf_dir(repo) / "refs" / ref).parent.mkdir(parents=True, exist_ok=True)
+    (pk._hf_dir(repo) / "refs" / ref).write_text(commit)
 
 
 def _half(repo, etag="etag-big", tag="0123abcd"):
@@ -320,16 +322,35 @@ async def test_another_programs_half_file_in_a_shared_repo_survives(hub, running
     _listing("org/bert", **{"vocab.txt": "etag-vocab", "weights": "etag-weights"})
     ours, weights, unknown = _half("org/bert", "etag-vocab"), _half("org/bert", "etag-weights"), _half("org/bert", "etag-?")
     folder = pk._hf_dir("org/bert")
-    if cut_short:   # their download is of a newer version, none of it finished: scan_cache_dir skips such a repo
+    if cut_short:   # their download moved main to a newer version, none of it finished: whose the rest is, is unknown
         (folder / "refs" / "main").write_text("d" * 40)
     packs = _packs(zh=("org/bert",))
     packs.items["zh"].hf_only, packs.items["zh"].state = ("vocab.txt",), "unknown"
     with WeakFileLock(folder.parent / ".locks" / folder.name / "etag-weights.lock") if running else nullcontext():
         assert (await packs.status(["zh"]))[1]["state"] == "ready"
-        assert not ours.exists() and weights.exists() and unknown.exists()
+        assert ours.exists() == cut_short and weights.exists() and unknown.exists()
         await packs.remove("zh")
-    assert not vocab.exists() and weights.read_bytes() == b"half" and unknown.exists()
-    assert (await packs.status(["zh"]))[1]["state"] == "missing"
+    assert vocab.exists() == cut_short and weights.read_bytes() == b"half" and unknown.exists()
+
+
+@pytest.mark.parametrize("finished", [False, True])
+async def test_another_programs_version_of_a_repo_we_use_whole_survives(hub, finished):
+    voice = hub("org/voice", "model", b"voice")
+    _listing("org/voice", model="etag-big")
+    _listing("org/voice", commit="d" * 40, ref="refs/pr/1", model="etag-big", weights="etag-weights")
+    ours, theirs = _half("org/voice"), _half("org/voice", "etag-weights")
+    if finished:
+        blob = theirs.with_name("etag-weights")
+        theirs.rename(blob)
+        theirs = pk._hf_dir("org/voice") / "snapshots" / ("d" * 40) / "weights"
+        theirs.parent.mkdir()
+        theirs.symlink_to(blob)
+    packs = _packs(wo=("org/voice",))
+    packs.items["wo"].state = "unknown"
+    assert (await packs.status(["wo"]))[1]["state"] == "ready"
+    assert not ours.exists() and theirs.exists()
+    await packs.remove("wo")
+    assert not voice.exists() and theirs.read_bytes() == b"half"
 
 
 async def test_the_file_list_is_saved_again_after_a_removal(hub):
