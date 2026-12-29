@@ -472,9 +472,10 @@ async def paid(pi_id: str, meta: dict[str, Any], cents: int, pm_id: str | None, 
     if created and meta.get("kind") == "auto":
         cong = h.db.congregation(cid)
         hours = int(meta.get("minutes") or 0) // 60
+        method = "Link" if h.db.payment_profile(cid)["card_brand"] == "link" else "card"
         await _email(cid, "Hear Church: credit added automatically",
                      f"Paid hours for {api.display_name(cong) if cong else 'your congregation'} were under 1, so we "
-                     f"charged your saved card ${cents / 100:.2f} for {hours} language-hours.\n\n"
+                     f"charged your saved {method} ${cents / 100:.2f} for {hours} language-hours.\n\n"
                      "You can turn automatic top-up off in Hear Church → Settings → Billing.")
 
 

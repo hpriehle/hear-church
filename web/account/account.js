@@ -13,6 +13,9 @@ function brand(card) {
   return card.last4 ? `${name} ••${card.last4}` : name;
 }
 
+// What the texts call the saved method: Link (Stripe's saved-payment option) isn't a card.
+const method = () => (bill.card && bill.card.brand === "link" ? "Link" : "card");
+
 // A yes/no question in a dialog; resolves true for yes.
 function ask(text, yes) {
   const d = $("confirm");
@@ -109,10 +112,14 @@ function renderBilling(usage) {
       `<span>${HC.hours(x.hours)} language-hours</span><span class="quiet small">${HC.usd(x.usd_per_hour)} per language-hour</span></button>`).join("");
     $("bundles").querySelectorAll("button").forEach((b) => b.onclick = () => buy(Number(b.dataset.usd)));
     $("buy-hint").textContent = !bill.can_buy ? "Buying hours isn't available yet. Write to support@hearchurch.com."
-      : bill.card ? `One click charges your saved card (${brand(bill.card)}). Hours don't expire.`
+      : bill.card ? `One click charges your saved ${method() === "Link" ? "Link" : `card (${brand(bill.card)})`}. Hours don't expire.`
       : "Stripe's secure payment page opens. Hours don't expire.";
 
     const c = bill.card;
+    $("card-row").previousElementSibling.textContent = method() === "Link" ? "Link" : "Card";
+    $("card-row").nextElementSibling.textContent = method() === "Link"
+      ? "You sign in to Link on Stripe's secure page; Hear Church only saves that you use Link."
+      : "You enter the card on Stripe's secure page; Hear Church only sees its brand and last 4 digits.";
     $("card-row").innerHTML = c
       ? `<span class="grow">${HC.esc(brand(c))}${c.exp_month ? ` <span class="quiet small">expires ${String(c.exp_month).padStart(2, "0")}/${String(c.exp_year).slice(-2)}</span>` : ""}</span>` +
         '<button type="button" id="card-replace">Replace</button><button type="button" class="danger" id="card-remove">Remove</button>'
@@ -126,7 +133,7 @@ function renderBilling(usage) {
     $("auto-on").disabled = !c;
     $("auto-usd").innerHTML = bill.bundles.map((x) => `<option value="${x.usd}">$${x.usd} (${HC.hours(x.hours)} language-hours)</option>`).join("");
     $("auto-usd").value = String(a.usd);
-    $("auto-hint").textContent = c ? `After a meeting, when fewer than ${HC.hours(a.below_hours)} paid language-hour is left, your card is charged for this bundle (at most once a day). Off by default.`
+    $("auto-hint").textContent = c ? `After a meeting, when fewer than ${HC.hours(a.below_hours)} paid language-hour is left, your ${method()} is charged for this bundle (at most once a day). Off by default.`
       : "Save a card first.";
   }
   const pays = usage.charges || [];
@@ -155,7 +162,7 @@ async function buy(usd) {
       } catch (e) {
         if (e.status !== 409) throw e;
         HC.say(msg, e.message);   // no card after all, or the bank wants the full page: Stripe's page
-        return checkout(usd);
+        return await checkout(usd);
       }
       if (r.status === "requires_action" && r.url) { window.location.href = r.url; return; }
       HC.say(msg, r.message || "Payment made. The hours show in a few seconds.", "good");
@@ -183,7 +190,7 @@ async function addCard() {
 }
 
 async function removeCard() {
-  if (!(await ask("Remove the saved card? Buying opens Stripe's page again, and automatic top-up turns off.", "Remove card"))) return;
+  if (!(await ask(`Remove the saved ${method()}? Buying opens Stripe's page again, and automatic top-up turns off.`, `Remove ${method()}`))) return;
   try {
     await HC.call("/api/hc/card/remove", {});
     await load();
@@ -421,7 +428,7 @@ async function init() {
   picker.show();
   const q = new URLSearchParams(location.search);
   if (q.get("paid")) { HC.say($("buy-msg"), "Thank you. If the bank approved the payment, the hours show here within a minute.", "good"); refreshSoon(); }
-  if (q.get("card")) { HC.say($("buy-msg"), "Your card shows here within a minute.", "good"); refreshSoon(); }
+  if (q.get("card")) { HC.say($("buy-msg"), `Your ${method()} shows here within a minute.`, "good"); refreshSoon(); }
   if (location.hash) document.querySelector(location.hash)?.scrollIntoView();
 }
 

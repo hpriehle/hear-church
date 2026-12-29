@@ -280,7 +280,8 @@ def test_auto_top_up_after_a_meeting_once_a_day_and_off_on_failure(client, hear,
     assert post_event(client, "payment_intent.succeeded", pi).json()["credited"] is True
     post_event(client, "payment_intent.succeeded", pi)
     (to, subject, text), = mail.sent
-    assert to == "a@example.org" and "automatically" in subject and "$50.00" in text and "11 language-hours" in text
+    assert to == "a@example.org" and "automatically" in subject
+    assert "we charged your saved card $50.00 for 11 language-hours." in text
     # a day later, a declined card: auto top-up goes off and the main address is told
     hear.db._x("UPDATE payment_profiles SET auto_last_at = ?", (time.time() - 25 * 3600,))
     meeting(hear, cong, "m2", 11 * 60, first_seq=5000)
@@ -338,6 +339,8 @@ def test_link_pays_by_one_click_and_automatically_credited_once_each(client, hea
         pi = pi_succeeded(cong["id"], f"pi_link_{n}", meta=p["metadata"])
         assert [post_event(client, "payment_intent.succeeded", pi).json()["credited"] for _ in "ab"] == [True, False]
     assert len(hear.db.credits(cong["id"])) == 2
+    (_, _, text), = mail.sent   # only the automatic one is e-mailed, once
+    assert "we charged your saved Link $20.00 for 4 language-hours." in text and "card" not in text
 
 
 def test_failed_link_charges_never_mention_a_card(client, hear, fake, mail, link_saved):
