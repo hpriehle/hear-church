@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 
 from app.hear import demo
-from app.hear import live as hear_live
 
 from test_hear import client, engine, hear, make_cong, recv, server, start  # noqa: F401  (fixtures)
 from test_proxy import auth, claude, turn  # noqa: F401  (fixtures)
@@ -27,15 +26,14 @@ async def two_rooms(server, hear, cong, token):
     return a, b, ra["session"], rb["session"]
 
 
-async def test_translating_with_no_phone_is_billed_per_language_across_rooms(server, hear, monkeypatch):
+async def test_translating_with_no_phone_is_billed_per_language_across_rooms(server, hear):
     """Riga (riga-2, credits): captions on the Mac, 0 phones. The hub tells every Mac, 0.3.1 ones included (they bill
     only what it calls heard), to bill every language; 2 languages cost twice one; rooms share the balance."""
-    monkeypatch.setattr(hear_live, "LISTENERS_EVERY_S", 0.1)
     cong, token = make_cong(hear)
     hear.db.set_free_trial(cong["id"], False)
     a, b, ca, cb = await two_rooms(server, hear, cong, token)
     for x in (a, b):
-        m = await recv(x, "listeners")
+        m = await recv(x, "listeners", timeout=12)     # the real interval: the answer to session_start is long in
         assert m["stream"] == m["captions"] == 0 and m["heard"] == ["es", "fr"]   # no phone, both billed
     await meter(a, ca, 20, langs=["es", "fr"])                         # 20 min in 2 languages = 40 language-min
     await meter(a, ca, 20, langs=["fr"])                               # resent with fewer languages: counted once
