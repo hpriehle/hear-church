@@ -41,13 +41,21 @@ to do this and to debug such changes.
 
 Downloaded at setup (not included):
 - Whisper large-v3-turbo / faster-whisper models — MIT License (OpenAI).
-- Piper voices `fr_FR-tom-medium` and `fr_FR-siwis-medium` — see each voice's MODEL_CARD on
-  https://huggingface.co/rhasspy/piper-voices (siwis: CC BY 4.0; tom: AGPLv3).
-- Piper voices `es_MX-ald-medium` (Unlicense), `es_MX-claude-high` (Apache-2.0), `ru_RU-denis-medium` (CC0) and
+- Piper voice `fr_FR-siwis-medium` — trained on The SIWIS French Speech Synthesis Database (Junichi Yamagishi,
+  Pierre-Edouard Honnet, Philip Garner and Alexandros Lazaridis, University of Edinburgh, 2017,
+  https://doi.org/10.7488/ds/1705), CC BY 4.0. From https://huggingface.co/rhasspy/piper-voices (see each voice's
+  MODEL_CARD there).
+- Piper voice `es_ES-sharvard-medium` (its female speaker) — trained on Sharvard_IJA, the Sharvard Corpus (Vincent
+  Aubanel, Maria Luisa Garcia Lecumberri and Martin Cooke, LISTA Consortium, 2014, https://doi.org/10.7488/ds/75),
+  CC BY 3.0 (https://creativecommons.org/licenses/by/3.0/), from the same repository.
+- Only where someone picked them in an earlier version, or with `[tts] old_voices = true`: Piper voices
+  `fr_FR-tom-medium` (AGPLv3, https://git.bksp.space/Tjiho/French-tts-model-piper) and `es_MX-claude-high`
+  (Apache-2.0), from the same repository. The apps include a short recording of each.
+- Piper voices `es_MX-ald-medium` (Unlicense), `ru_RU-denis-medium` (CC0) and
   `ru_RU-dmitri-medium` (CC0), `pt_BR-cadu-medium` and `pt_BR-faber-medium` (CC0), `uk_UA-tetiana-high` and
   `uk_UA-oleksa-high` (Apache-2.0), `fa_IR-amir-medium` and `fa_IR-ganji-medium` (CC0), `ne_NP-chitwan-medium` (CC0),
   `zh_CN-chaowen-medium` (CC0), `en_US-mike-medium` (CC0), from the same repository.
-- `fr_FR-siwis-medium`, `ru_RU-dmitri-medium`, `pt_BR-faber-medium` and `zh_CN-chaowen-medium` are fine-tuned from a
+- `fr_FR-siwis-medium`, `es_ES-sharvard-medium`, `ru_RU-dmitri-medium`, `pt_BR-faber-medium` and `zh_CN-chaowen-medium` are fine-tuned from a
   model trained on the Hi-Fi TTS dataset (reader 92, Cori Samuel; Bakhturina, Lavrukhin, Ginsburg and Zhang, NVIDIA,
   https://www.openslr.org/109/), CC BY 4.0.
 - Piper voice `en_US-kathleen-medium` — CC0 recordings (https://github.com/OHF-Voice/voice-datasets), fine-tuned from

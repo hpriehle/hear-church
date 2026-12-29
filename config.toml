@@ -60,8 +60,12 @@ audience = "Francophone members from West Africa, mostly Senegal"
 [tts]
 # "piper" (open-source voices in models/piper, any OS).
 engine = "piper"
-# Piper: file name without .onnx, e.g. fr_FR-tom-medium (male) or fr_FR-siwis-medium (female).
-voice = "fr_FR-tom-medium"
+# The French voice: a Piper file name without .onnx. "" = the default, fr_FR-siwis-medium (female).
+voice = ""
+# true brings back the two voices replaced for their licences: French Tom (fr_FR-tom-medium, AGPLv3), which becomes
+# the French default again, and Spanish claude (es_MX-claude-high, origin undocumented). They are then listed and
+# downloaded with their language. An install where someone had picked one keeps it without this.
+old_voices = false
 # Words per minute (about 175 is normal speech); slightly faster keeps up better.
 rate = 190
 volume = 1.0

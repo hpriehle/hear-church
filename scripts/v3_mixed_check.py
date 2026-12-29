@@ -27,7 +27,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import numpy as np  # noqa: E402
 
-VOICES = {"ru": "ru_RU-denis-medium", "lv": "lv_LV-aivars-medium", "en": "en_US-joe-medium", "fr": "fr_FR-tom-medium"}
+VOICES = {"ru": "ru_RU-denis-medium", "lv": "lv_LV-aivars-medium", "en": "en_US-joe-medium", "fr": "fr_FR-siwis-medium"}
 SAY = {
     "ru": ["Братья и сёстры, сегодня я хочу поговорить о вере в Иисуса Христа.",
            "Общество милосердия встретится после причастного собрания в нашем здании."],

@@ -23,8 +23,8 @@ subscription or an Anthropic API key (see [Claude access](#claude-access)).
 ## One-time setup (on the Mac, with internet)
 
 1. Install Homebrew from <https://brew.sh> if it isn't installed yet.
-2. Voices: the default French voices are open-source Piper voices, **Tom** (male, default) and
-   **Siwis** (female). `./start.sh` downloads them into `models/piper` (~63 MB each). The operator
+2. Voices: the French voice is the open-source Piper voice **Siwis** (female). `./start.sh` downloads it into
+   `models/piper` (~63 MB), with the Spanish ones. The operator
    page also lists any macOS voices; Premium/Enhanced ones (System Settings → Accessibility →
    Spoken Content → Manage Voices) are optional.
 3. Make sure Claude Code is installed and logged in: run `claude` once in Terminal and log in.
@@ -202,7 +202,7 @@ turn is in, and the voice reads the translation aloud to the other person.
   other person.
 - **Space** stops the voice and opens the mic.
 - Translation uses Claude through the meetings' backend (CLI, own API key or Hear Church credits;
-  one conversation, so it keeps the context). The voices are Piper `es_MX-claude-high` and
+  one conversation, so it keeps the context). The voices are Piper `es_ES-sharvard-medium` and
   `en_US-kathleen-medium` (any installed voice of the language stands in); `./start.sh --setup`
   downloads them. Needs an Apple Silicon Mac. It can't run while a meeting is being translated.
   Each conversation is logged to `logs/talk-*.jsonl`.
@@ -311,10 +311,12 @@ Changes made on the operator page are saved to `data/overrides.<platform>.json`
 - `[server] port = 80` gives a shorter link without `:8000`.
 - `[server] operator_pin = "1234"` opens the operator page from a tablet:
   `http://<mac-ip>:8000/operator?pin=1234`. Without a PIN, it only opens on the Mac itself.
-- `[tts]` picks the voice: `engine = "piper"` with `voice = "fr_FR-tom-medium"` or
-  `"fr_FR-siwis-medium"`, or `engine = "say"` with a macOS voice name. The **French voice** menu on
+- `[tts]` picks the voice: `engine = "piper"` with `voice = ""` for the default
+  (`fr_FR-siwis-medium`) or a Piper file name, or `engine = "say"` with a macOS voice name. The **French voice** menu on
   the operator page switches voices live (the next sentence uses the new one). Samples of the
   candidates we compared are on `/static/voices/index.html`.
+- `[tts] old_voices = true` brings back the two voices replaced for their licences: French
+  `fr_FR-tom-medium` (then the French default again) and Spanish `es_MX-claude-high`.
 
 ## Files
 

@@ -124,9 +124,9 @@ struct OutputLanguage: Identifiable, Equatable {
         OutputLanguage.packageID(id, role) == wolofSpeechPackage ? wolofSpeechDownloadMB : sizeMB
     }
     static let all = [
-        OutputLanguage(id: "fr", name: "French", native: "Français", flag: "🇫🇷", available: true, sizeMB: 127),
+        OutputLanguage(id: "fr", name: "French", native: "Français", flag: "🇫🇷", available: true, sizeMB: 63),
         OutputLanguage(id: "wo", name: "Wolof", native: "Wolof", flag: "🇸🇳", available: wolofSupported, sizeMB: 634),
-        OutputLanguage(id: "es", name: "Spanish", native: "Español", flag: "🇪🇸", available: true, sizeMB: 127),
+        OutputLanguage(id: "es", name: "Spanish", native: "Español", flag: "🇪🇸", available: true, sizeMB: 140),
         OutputLanguage(id: "ru", name: "Russian", native: "Русский", flag: "🇷🇺", available: true, sizeMB: 127),
         OutputLanguage(id: "pt", name: "Portuguese", native: "Português", flag: "🇧🇷", available: true, sizeMB: 126),
         OutputLanguage(id: "uk", name: "Ukrainian", native: "Українська", flag: "🇺🇦", available: true, sizeMB: 228),

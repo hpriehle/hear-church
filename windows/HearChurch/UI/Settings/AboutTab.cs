@@ -14,12 +14,11 @@ public sealed class AboutTab : SettingsTab
     /// <summary>The voices on Windows (download/src/credits.html).</summary>
     private static readonly (string Language, string Voice, string Source, string Licence)[] Voices =
     {
-        ("French", "Male 1 - Julien", "French voice “tom” by Tjiho", "AGPLv3"),
         ("Wolof", "Male 1 - Moussa", "SpeechT5 Wolof, by Bilal Faye, with Microsoft's SpeechT5 vocoder", "MIT"),
         ("Wolof", "Female 1 - Fatou", "SpeechT5 Wolof, by Bilal Faye, with Microsoft's SpeechT5 vocoder", "MIT"),
         ("French", "Female 1 - Camille", "The SIWIS French Speech Synthesis Database, by Junichi Yamagishi, Pierre-Edouard Honnet, Philip Garner and Alexandros Lazaridis, " + HiFiTts, "CC BY 4.0; Hi-Fi TTS: CC BY 4.0"),
         ("Spanish", "Male 1 - Carlos", "Ald Mexican Spanish speech dataset", "Unlicense"),
-        ("Spanish", "Female 1 - Lucía", "Piper TTS Spanish, by HirCoir", "Apache 2.0"),
+        ("Spanish", "Female 1 - Elena", "Sharvard_IJA (the Sharvard Corpus), by Vincent Aubanel, Maria Luisa Garcia Lecumberri and Martin Cooke, " + HiFiTts, "CC BY 3.0; Hi-Fi TTS: CC BY 4.0"),
         ("Russian", "Male 1 - Ivan", "Open Home Foundation voice datasets (“denis”)", "CC0"),
         ("Russian", "Male 2 - Alexei", "Open Home Foundation voice datasets (“dmitri”), " + HiFiTts, "CC0; Hi-Fi TTS: CC BY 4.0"),
         ("Portuguese", "Male 1 - João", "Open Home Foundation voice datasets (“cadu”)", "CC0"),
@@ -33,6 +32,9 @@ public sealed class AboutTab : SettingsTab
         ("Chinese", "Female 1 - Mei", "Open Home Foundation voice datasets (“chaowen”), " + HiFiTts, "CC0; Hi-Fi TTS: CC BY 4.0"),
         ("English", "Male 1 - James", "Open Home Foundation voice datasets (“mike”)", "CC0"),
         ("English", "Female 1 - Mary", "Open Home Foundation voice datasets (“kathleen”), " + HiFiTts, "CC0; Hi-Fi TTS: CC BY 4.0"),
+        // Offered by earlier versions; still used where someone picked them (config.toml [tts] old_voices).
+        ("French", "Male 1 - Julien", "French voice “tom” by Tjiho", "AGPLv3"),
+        ("Spanish", "Female 2 - Lucía", "Piper TTS Spanish, by HirCoir", "Apache 2.0"),
     };
 
     public AboutTab(AppModel model) : base(model, "About")

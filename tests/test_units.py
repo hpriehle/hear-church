@@ -242,11 +242,10 @@ def test_piper_voices_and_synthesis():
     from app.config import TtsCfg
     from app.tts.engines import PIPER_DIR, PiperTts, list_voices
 
-    if not (PIPER_DIR / "fr_FR-tom-medium.onnx").exists():
+    if not (PIPER_DIR / "fr_FR-siwis-medium.onnx").exists():
         pytest.skip("Piper voices not downloaded (./start.sh --setup)")
     voices = list_voices()
-    assert voices[0]["id"] == "piper:fr_FR-tom-medium"
-    assert any(v["voice"] == "fr_FR-siwis-medium" for v in voices)
+    assert voices[0]["id"] == "piper:fr_FR-siwis-medium"
     tts = PiperTts(TtsCfg(engine="piper", voice="fr_FR-siwis-medium"), 44100)
     assert tts.voice == "fr_FR-siwis-medium"
     t0 = time.monotonic()
