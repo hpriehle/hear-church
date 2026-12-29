@@ -1,0 +1,93 @@
+---
+// /faq: the questions a pastor, a tech volunteer or a listener asks, in one place.
+// Answers are copied from index.astro, setup.astro and pricing.astro (money, privacy, computers). Change them together.
+import Base from "../layouts/Base.astro";
+import { LANGUAGE_LIST, SPEAKER_LIST } from "../languages.js";
+
+const groups = [
+  ["Listening", [
+    ["What do listeners need?",
+     "A phone with a web browser, and headphones help. They open the congregation's link or scan its QR code, and the translation plays in the browser. They don't need an app or an account."],
+    ["How many people can listen?",
+     "As many as you have. There is no limit on listeners, and they never pay."],
+    ["Which languages can listeners choose?",
+     "Listeners can choose " + LANGUAGE_LIST + ". You turn on the ones your members need. The speaker can talk in " + SPEAKER_LIST + ". Wolof is for listening."],
+    ["How far behind the speaker is the translation?",
+     "A few seconds. In our tests on a recent Mac, captions appeared about 3 seconds after each pause and the voice followed a second or two later."],
+  ]],
+  ["Cost and credits", [
+    ["What does it cost?",
+     "Every new church starts with 14 days free, up to 20 language-hours, and no card is needed. After that, one free language-hour each month, with unlimited listeners. More hours come in prepaid bundles, from $20 for 4 hours to $250 for 70 hours. Silence and pauses aren't counted, and listeners pay nothing."],
+    ["What counts as use?",
+     "Seconds of speech in which Hear Church recognizes words and translates them, in each language the meeting is translated into. Silence and pauses, music and a language you turn off for that meeting aren't counted. Translating is what counts, not listening: any number can follow, at no cost."],
+    ["What is a language-hour?",
+     "One hour of speech translated into one language. An hour translated into two languages is two language-hours. Turn off a language you don't need that day and it costs nothing."],
+    ["Is there a free trial?",
+     "Every new church starts with 14 days free, up to 20 language-hours. After that, one free language-hour each month, then prepaid hours from $5 per language-hour. The 14 days start with your first translated meeting, and the trial ends after 14 days or 20 language-hours, whichever comes first. No card is needed."],
+    ["What happens when our credits run out during a meeting?",
+     "Translation carries on to the end, so your balance can dip below zero. The next bundle pays for that time first, and a new meeting starts once there are hours left again, or when next month's free hour arrives."],
+    ["Can we get our money back?",
+     "Yes. Ask for a refund of unused hours at any time by emailing support@hearchurch.com. Each bundle is refunded at its own price per hour: if 5.5 of the 11 hours of a $50 bundle are unused, you get $25 back. Hours already used for translation aren't refundable."],
+  ]],
+  ["Computers and setup", [
+    ["What computer does it need?",
+     "A Mac with macOS 14 or newer (Apple silicon or Intel), or a Windows 10 (version 1809 or newer) or Windows 11 PC, 64-bit. No graphics card needed. The Windows app is in beta: request it at hearchurch.com/download and we'll send you the download and help you set it up."],
+    ["Our Mac is older, or has an Intel chip. Will it work?",
+     "It needs macOS 14 or newer. There is a version for Intel Macs, but an Intel Mac is slower at turning speech into text, so the translation runs further behind the speaker and some sentences can be missed. A Mac with Apple silicon gives the best results."],
+    ["Do we need internet?",
+     "Yes. The computer needs internet to translate and to reach your listeners, and listeners use your church Wi-Fi or their own data. If the connection drops, phones reconnect by themselves when it's back."],
+    ["Can we use our sound system instead of the Mac's microphone?",
+     "Yes. Hear Church works with the Mac's built-in microphone or a cable from the sound system, and you can choose any audio input the Mac sees."],
+    ["Will it work for our church?",
+     "Yes. Hear Church translates any spoken service: sermons, talks, prayers and announcements. It also knows Latter-day Saint terms and hymnbook titles, for wards and branches."],
+  ]],
+  ["Translation and privacy", [
+    ["How accurate is it?",
+     "It is machine translation, so it will make mistakes, most often with names. Add your congregation's names under Settings, Glossary, and they come through as written."],
+    ["What about Bible verses?",
+     "When an English speaker names a verse, like “John 3:16”, Hear Church uses published wording where it has a Bible for that language: the Reina-Valera 1909 in Spanish, the Chinese Union Version in Chinese and the Vietnamese Bible 1923 in Vietnamese, among others. In other languages the verse is translated like the rest of the sermon."],
+    ["What is recorded, and who sees it?",
+     "The sound never leaves your computer: speech is turned into text on the computer itself. Only the text is sent out to be translated. Our server passes captions and voice to listeners while the meeting is live and doesn't save them. The computer keeps a log of each meeting, with the transcript and its translations, and you can delete it."],
+  ]],
+];
+
+const schema = {
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  mainEntity: groups.flatMap(([, faq]) => faq).map(([q, a]) => ({ "@type": "Question", name: q, acceptedAnswer: { "@type": "Answer", text: a } })),
+};
+---
+<Base
+  title="Church Translation Questions and Answers | Hear Church"
+  description="Answers about Hear Church: what listeners need, which languages, what it costs and what counts, the trial, which computers it runs on, accuracy and privacy."
+  schema={schema}>
+
+  <section class="wrap top-sec">
+    <h1>Questions and answers</h1>
+    <p class="lede">What pastors, sound volunteers and listeners ask before their first Sunday with Hear Church.</p>
+  </section>
+
+  {groups.map(([name, faq]) => (
+    <section class="wrap band">
+      <h2>{name}</h2>
+      <dl class="faq">
+        {faq.map(([q, a]) => <><dt>{q}</dt><dd>{a}</dd></>)}
+      </dl>
+    </section>
+  ))}
+
+  <section class="wrap band">
+    <h2>Something else?</h2>
+    <p class="quiet more">More on cost on the <a href="/pricing">pricing page</a>, on the first Sunday in the <a href="/setup">setup guide</a>, and on what is stored in the <a href="/privacy">privacy policy</a>. Or email <a href="mailto:support@hearchurch.com">support@hearchurch.com</a>.</p>
+    <div class="ctas">
+      <a class="get" href="/download">Download for Mac or Windows</a>
+      <a class="second" href="/how-it-works">See how it works</a>
+    </div>
+  </section>
+</Base>
+
+<style>
+.top-sec { padding-top: clamp(1.25rem, 4vh, 2.5rem); padding-bottom: clamp(2.5rem, 6vh, 4rem); }
+.top-sec .lede { max-width: 36rem; margin: 0; }
+.more { max-width: var(--read); margin: 0; }
+</style>

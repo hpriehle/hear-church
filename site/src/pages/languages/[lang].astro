@@ -1,0 +1,58 @@
+---
+// One page per language, /languages/<name>. The copy is in language-pages.js.
+import Base from "../../layouts/Base.astro";
+import Demo from "../../components/Demo.astro";
+import { LANGUAGE_PAGES } from "../../language-pages.js";
+
+export const getStaticPaths = () => LANGUAGE_PAGES.map((page) => ({ params: { lang: page.slug }, props: { page } }));
+const { page } = Astro.props;
+const others = LANGUAGE_PAGES.filter((l) => l.code !== page.code);
+---
+<Base title={page.title} description={page.description}>
+  <article class="wrap">
+    <header class="head prose">
+      <h1>{page.h1}</h1>
+      <p class="lede">{page.lede}</p>
+      <div class="ctas">
+        <a class="get" href="/download">Download for Mac</a>
+        <a class="second" href="/how-it-works">How it works</a>
+      </div>
+    </header>
+
+    <div class="prose">
+      <h2>Who listens in {page.name}</h2>
+      <p>{page.who}</p>
+
+      <h2>What a {page.name} listener hears and reads</h2>
+      <p>{page.hears}</p>
+    </div>
+
+    {page.sample && (
+      <section class="sample">
+        <h2>Hear a {page.name} sample</h2>
+        <p class="quiet">One sentence from the pulpit, the way a {page.name} listener gets it.</p>
+        <Demo only={page.code} />
+        <p class="quiet credit">{page.sample}, from the Piper voice project. <a href="/credits">Voice credits</a>.</p>
+      </section>
+    )}
+
+    <div class="prose">
+      <h2>Can the speaker talk in {page.name}?</h2>
+      <p>{page.speaker}</p>
+
+      <h2>What it costs</h2>
+      <p>Every new church starts with 14 days free, up to 20 language-hours. After that, one free language-hour each month, then prepaid hours from $5 per language-hour. A language-hour is one hour of speech translated into one language. Listeners have nothing to install, no account and nothing to pay. <a href="/pricing">See pricing</a>, or follow the <a href="/setup">setup guide</a>.</p>
+
+      <h2>Other languages</h2>
+      <p>{others.map((l, i) => <>{i ? ", " : ""}<a href={l.href}>{l.name}</a></>)}. <a href="/languages">All languages</a>.</p>
+      <p class="quiet">More than one language in your congregation? See <a href="/multilingual">Hear Church for multilingual congregations</a>.</p>
+    </div>
+  </article>
+</Base>
+
+<style>
+.head { padding: clamp(1.5rem, 5vh, 3rem) 0 1.5rem; }
+article { padding-bottom: clamp(3rem, 8vh, 5rem); }
+.sample { margin-top: 2.6rem; }
+.credit { font-size: 1rem; }
+</style>
