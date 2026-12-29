@@ -212,6 +212,7 @@ function refreshSoon() {   // credit arrives with Stripe's webhook, within secon
 
 // ------------------------------------------------------------------ code
 
+$("promo").oninput = () => HC.say($("code-msg"), "");
 $("code-form").onsubmit = async (ev) => {
   ev.preventDefault();
   const code = $("promo").value.trim();
