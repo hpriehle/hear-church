@@ -244,7 +244,9 @@ async def recv(ws, kind=None, timeout=3):
 
 async def start(ws, languages=("fr",), **extra):
     await ws.send(json.dumps({"type": "session_start", "languages": list(languages), **extra}))
-    return await recv(ws)
+    while (m := await recv(ws))["type"] == "listeners":   # the periodic count can arrive before the answer
+        pass
+    return m
 
 
 async def listener(port, slug, lang="fr"):
