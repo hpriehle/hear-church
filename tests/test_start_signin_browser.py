@@ -283,8 +283,9 @@ def test_start_code_message_and_card_box_follow_the_field(size, page, hear, clie
     # ---- slow replies: held here until the field has changed
     held = []
     pg.route("**/api/hc/codes/check", lambda r: held.append(r))
+    pg.route("**/api/hc/web/signup-code", lambda r: held.append(r))
 
-    def late(code, new, button="#check-promo"):
+    def late(code, new, button="#check-promo", path="codes/check"):
         pg.fill("#promo", code)
         pg.click(button)
         for _ in range(100):
@@ -292,7 +293,7 @@ def test_start_code_message_and_card_box_follow_the_field(size, page, hear, clie
                 break
             pg.wait_for_timeout(50)
         pg.fill("#promo", new)
-        with pg.expect_response("**/api/hc/codes/check") as r:
+        with pg.expect_response("**/api/hc/" + path) as r:
             held.pop().continue_()
         r.value.finished()
         pg.wait_for_timeout(200)   # the page's own handling of the reply
@@ -309,9 +310,35 @@ def test_start_code_message_and_card_box_follow_the_field(size, page, hear, clie
     pg.select_option("#church", label="Catholic")
     pg.fill("#name", "St. Anne")
     pg.fill("#email", EMAIL)
-    assert late("NOPE-NOPE", "", "#continue") == 403   # Continue still stops, without the old code's message
-    expect(form_msg).to_have_text("Check the code, or leave it empty.")
-    assert not promo_msg.is_visible() and card.is_visible() and not hear.resend.sent
+
+    def dropped():   # still on the form, no message, Continue ready for what is in the field now
+        assert pg.is_visible("#form-view") and pg.is_enabled("#continue") and card.is_visible()
+        assert not form_msg.is_visible() and not promo_msg.is_visible()
+
+    for code, status in (("NOPE-NOPE", 403), (own, 200)):
+        for new in ("OTHER-ONE", ""):
+            assert late(code, new, "#continue") == status
+            dropped()
+    assert not held and not hear.resend.sent   # no e-mail was asked for
+
+    # ---- the same while the e-mail request is on its way, answered well or badly
+    assert late("", own, "#continue", "web/signup-code") == 200
+    dropped()
+    hear.resend.configured = lambda: False   # the hub can't send e-mail
+    assert late("", own, "#continue", "web/signup-code") >= 400
+    dropped()
+    del hear.resend.configured
+
+    # ---- the next press signs up with the emptied field, not the removed code
+    pg.unroute("**/api/hc/codes/check")
+    pg.unroute("**/api/hc/web/signup-code")
+    pg.fill("#promo", "")
+    pg.click("#continue")
+    pg.locator("#code-view").wait_for(state="visible")
+    pg.fill("#email-code", code6(pg, hear.resend, 1))
+    pg.click("#create")
+    pg.wait_for_url("**/start/done")
+    assert hear.db.by_slug("st-anne")["billing"] == "credits"
 
 
 @pytest.mark.parametrize("with_card", [False, True], ids=["no-card", "card"])

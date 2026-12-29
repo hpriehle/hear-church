@@ -107,14 +107,16 @@ $("signup").onsubmit = async (ev) => {
         throw new Error(CHECK_CODE);
       }
     }
+    if (!codeIs(body.code)) return;   // changed meanwhile: the next press uses what is in the field now
     await sendCode();
+    if (!codeIs(body.code)) return;
     $("code-email").textContent = body.email;
     $("email-code").value = "";
     HC.say($("code-msg"), "");
     view("code");
     $("email-code").focus();
   } catch (e) {
-    HC.say($("form-msg"), e.message, "bad");
+    if (codeIs(body.code)) HC.say($("form-msg"), e.message, "bad");
   } finally {
     $("continue").disabled = false;
   }
