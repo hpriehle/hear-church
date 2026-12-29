@@ -373,3 +373,42 @@ def test_a_models_count_stays_up_once_its_archive_is_unpacked_and_deleted(hub):
     (archive.parent / "wolof-asr-x" / "config.json").write_text("{}")
     archive.unlink()
     assert pk.Packages._done_bytes(p) == 5   # not back to 0 just before it is ready
+
+
+# ---- what the app's Remove box says a removal frees
+
+async def test_the_reported_space_leaves_out_what_another_package_still_uses(hub, libs, tmp_path):
+    manifest, _ = libs
+    folder = pk.LIBS_DIR / manifest["id"]
+    folder.mkdir(parents=True)
+    (folder / "torch.bin").write_bytes(b"x" * 5_000_000)
+    hub("org/voice", "model", b"a" * 3_000_000)
+    hub("org/bert", "vocab.txt", b"b" * 1_000_000)
+    hub("org/bert", "weights", b"another program's" * 100_000)
+    packs = _packs(wo=("org/voice",), zh=("org/bert",))
+    packs.items["zh"].hf_only = ("vocab.txt",)
+    for p in packs.items.values():
+        p.libs = manifest
+
+    def disk():
+        return sum(f.stat().st_size for f in tmp_path.rglob("*") if f.is_file() and not f.is_symlink())
+
+    async def frees():
+        return {p["id"]: p["frees_mb"] for p in await packs.status(["wo", "zh"])}
+
+    assert await frees() == {"speech": None, "wo": 3.0, "zh": 1.0}   # both installed: the libraries stay
+    before = disk()
+    await packs.remove("wo")
+    assert before - disk() == pytest.approx(3_000_000, abs=1000)
+    assert await frees() == {"speech": None, "wo": None, "zh": 6.0}   # the last one takes them along
+    before = disk()
+    await packs.remove("zh")
+    assert before - disk() == pytest.approx(6_000_000, abs=1000)
+    assert not folder.exists()
+
+
+async def test_the_reported_space_leaves_out_a_stored_file_another_repo_links(hub):
+    hub("org/voice", "model", b"a" * 3_000_000)
+    hub("org/voice", "own", b"b" * 1_000_000)
+    hub("other/app", "model", b"a" * 3_000_000)
+    assert (await _packs(wo=("org/voice",)).status(["wo"]))[1]["frees_mb"] == 1.0

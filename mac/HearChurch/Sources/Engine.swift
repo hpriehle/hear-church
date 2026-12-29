@@ -511,6 +511,7 @@ struct PackageStatus: Decodable, Equatable, Identifiable {
     let error: String
     let size_mb: Double
     let done_mb: Double
+    let frees_mb: Double?   // what removing it would free now; nil when it isn't downloaded, and from an older engine
 }
 
 struct PackageList: Decodable, Equatable { let packages: [PackageStatus] }

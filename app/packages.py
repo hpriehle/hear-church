@@ -15,6 +15,7 @@ On Windows the Wolof voice is an ONNX model from hearchurch.com in the same way 
 from __future__ import annotations
 
 import asyncio
+import functools
 import hashlib
 import importlib
 import json
@@ -26,7 +27,7 @@ import sys
 import tarfile
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
 
 import httpx
 
@@ -125,6 +126,7 @@ class Package:
     state: str = "unknown"       # "ready" | "missing" | "downloading" | "failed"
     error: str = ""
     done_bytes: int = 0
+    frees_mb: float | None = None   # what removing it now would free on disk; only when ready
     hf_had: int = 0              # bytes of hf_repos complete on disk when this download started
     hf_bars: list[list[Any]] = field(default_factory=list, repr=False)   # per repo: its progress bars, counting bytes
     task: asyncio.Task | None = field(default=None, repr=False)
@@ -133,7 +135,7 @@ class Package:
         total = self.size_mb * 1_000_000
         done = total if self.state == "ready" else min(self.done_bytes, int(total * 0.99))
         return {"id": self.id, "name": self.name, "state": self.state, "error": self.error,
-                "size_mb": self.size_mb, "done_mb": round(done / 1e6, 1)}
+                "size_mb": self.size_mb, "done_mb": round(done / 1e6, 1), "frees_mb": self.frees_mb}
 
 
 def _hf_cached(repo: str, only: tuple[str, ...] = ()) -> bool:
@@ -194,14 +196,23 @@ def _clear_half_files(repo: str, only: tuple[str, ...] = ()) -> bool:
     return idle
 
 
-def _delete_repo(repo: str, only: tuple[str, ...] = ()) -> None:
-    """Delete a repo (just our files, if another program has more in it, finished or half) and the files in the store
-    all repos share (hub/blobs) that no other repo links to."""
-    from huggingface_hub import DeleteCacheStrategy, _tree_cache
+def _bytes(files: Iterable[Path]) -> int:
+    return sum(f.stat().st_size for f in files if f.is_file() and not f.is_symlink())
+
+
+@functools.lru_cache(maxsize=1)
+def _libs_bytes(folder: Path, changed: int) -> int:
+    """The unpacked libraries are 19,000 files, too many to count at every status poll during a meeting."""
+    return _bytes(folder.rglob("*"))
+
+
+def _repo_deletion(repo: str, only: tuple[str, ...] = ()) -> Any:
+    """The plan to delete a repo (just our files, if another program has more in it, finished or half) and the files
+    in the store all repos share (hub/blobs) that no other repo links to, with the bytes that frees."""
+    from huggingface_hub import DeleteCacheStrategy
+    from huggingface_hub.utils._shared_blobs import expected_shared_blob_freed_size, shared_blob_target
 
     folder = _hf_dir(repo)
-    if not folder.exists():
-        return
     # Listed here, not by scan_cache_dir, which leaves out a repo whose download was cut short.
     links = {f for f in (folder / "snapshots").rglob("*") if not f.is_dir()}
     main = folder / "snapshots" / (_commit(repo) or "none")
@@ -214,11 +225,23 @@ def _delete_repo(repo: str, only: tuple[str, ...] = ()) -> None:
     def blobs(files: set[Path]) -> set[Path]:   # one hop: the repo's own link into the shared store, not the store's file
         return {Path(os.path.abspath(f.parent / os.readlink(f))) for f in files if f.is_symlink()}
 
-    DeleteCacheStrategy(expected_freed_size=0, refs=frozenset(), snapshots=frozenset(),
-                        repos=frozenset({folder} if whole else ()), files=frozenset(() if whole else ours),
-                        blobs=frozenset(() if whole else blobs(ours) - blobs(links - ours)),
-                        cache_dir=folder.parent).execute()
-    if whole:   # it remembers the file lists, and would not save them again with the next download
+    doomed = set(folder.rglob("*")) if whole else ours | (blobs(ours) - blobs(links - ours))
+    stored = {t for f in doomed if (t := shared_blob_target(f, folder.parent))}
+    freed = _bytes(doomed) + sum(
+        expected_shared_blob_freed_size(t, blob_paths_to_delete=doomed, cache_dir=folder.parent) for t in stored)
+    return DeleteCacheStrategy(expected_freed_size=freed, refs=frozenset(), snapshots=frozenset(),
+                               repos=frozenset({folder} if whole else ()), files=frozenset(() if whole else ours),
+                               blobs=frozenset(() if whole else doomed - ours), cache_dir=folder.parent)
+
+
+def _delete_repo(repo: str, only: tuple[str, ...] = ()) -> None:
+    from huggingface_hub import _tree_cache
+
+    if not _hf_dir(repo).exists():
+        return
+    plan = _repo_deletion(repo, only)
+    plan.execute()
+    if plan.repos:   # it remembers the file lists, and would not save them again with the next download
         with _tree_cache._IN_MEMORY_TREE_CACHE_LOCK:
             _tree_cache._IN_MEMORY_TREE_CACHE.clear()
 
@@ -327,6 +350,7 @@ class Packages:
                 p.state = "ready" if await asyncio.to_thread(self._present, p) else ("failed" if p.error else "missing")
                 if p.state == "ready" and was != "ready":   # left by a version that did not clear them
                     await asyncio.to_thread(lambda: [_clear_half_files(r, p.hf_only) for r in p.hf_repos + p.hf_extra])
+            p.frees_mb = await asyncio.to_thread(self._frees_mb, p) if p.state == "ready" else None
         return [p.public() for p in self.wanted(languages)]
 
     @staticmethod
@@ -391,31 +415,57 @@ class Packages:
                  for c in ("speech", wolof_asr.PACKAGE_ID, "wo", *PIPER_VOICES)} | self.items
         return [o for c, o in known.items() if o and c != p.id and (o.state == "downloading" or self._present(o))]
 
+    @staticmethod
+    def _own_repos(p: Package, others: list[Package]) -> list[str]:
+        """The repos a removal deletes: not those another package uses."""
+        shared = {r for o in others for r in o.hf_repos + o.hf_extra}
+        return [r for r in p.hf_repos + p.hf_extra if r not in shared]
+
+    @staticmethod
+    def _own_paths(p: Package, others: list[Package]) -> list[Path]:
+        """The files and folders outside the Hugging Face cache that a removal deletes: not the libraries another
+        package uses."""
+        paths = [wolof_asr.model_dir(p.model)] if p.model else []
+        if p.g2pw:
+            paths += [G2PW_DIR, G2PW_DIR.with_name("g2pW.part"), PIPER_DIR / "g2pw.tar.gz", PIPER_DIR / "g2pw.tar.gz.part"]
+        if p.libs and not any(o.libs for o in others):
+            paths += [LIBS_DIR / (p.libs["id"] + end) for end in ("", ".unpacking", ".tar.gz", ".tar.gz.part")]
+        for v in p.piper_voices:
+            for _, dest in _piper_files(v):
+                paths += [dest, dest.with_name(dest.name + ".part")]
+        return paths
+
+    def _frees_mb(self, p: Package) -> float | None:
+        """What removing a package now would free on disk (more than its download: that is compressed)."""
+        if p.id == "speech":   # can't be removed
+            return None
+        others = self._others_in_use(p)
+        try:
+            n = sum(_repo_deletion(r, p.hf_only).expected_freed_size for r in self._own_repos(p, others))
+            for path in self._own_paths(p, others):
+                if p.libs and path.name == p.libs["id"]:
+                    n += _libs_bytes(path, path.stat().st_ctime_ns)
+                else:
+                    n += _bytes([path, *path.rglob("*")])
+        except OSError:   # files came or went meanwhile: the next status has it
+            return None
+        return round(n / 1e6, 1)
+
     def _delete(self, p: Package) -> None:
         others = self._others_in_use(p)
-        shared = {r for o in others for r in o.hf_repos + o.hf_extra}
+        own = self._own_repos(p, others)
         idle = {repo: _clear_half_files(repo, p.hf_only) for repo in p.hf_repos + p.hf_extra}
-        if not all(idle[repo] for repo in idle if repo not in shared):   # by another program, or a try that just failed
+        if not all(idle[repo] for repo in own):   # by another program, or a try that just failed
             raise ValueError(f"{p.name} is still downloading: wait for it to finish, then remove it.")
         if p.model:
             wolof_asr.remove(p.model)
-        for repo in idle:
-            if repo not in shared:
-                _delete_repo(repo, p.hf_only)
-        if p.g2pw:
-            shutil.rmtree(G2PW_DIR, ignore_errors=True)
-            shutil.rmtree(G2PW_DIR.with_name("g2pW.part"), ignore_errors=True)
-            for name in ("g2pw.tar.gz", "g2pw.tar.gz.part"):
-                (PIPER_DIR / name).unlink(missing_ok=True)
-        if p.libs and not any(o.libs for o in others):
-            for name in (p.libs["id"], f'{p.libs["id"]}.unpacking'):
-                shutil.rmtree(LIBS_DIR / name, ignore_errors=True)
-            for name in (f'{p.libs["id"]}.tar.gz', f'{p.libs["id"]}.tar.gz.part'):
-                (LIBS_DIR / name).unlink(missing_ok=True)
-        for v in p.piper_voices:
-            for _, dest in _piper_files(v):
-                dest.unlink(missing_ok=True)
-                dest.with_name(dest.name + ".part").unlink(missing_ok=True)
+        for repo in own:
+            _delete_repo(repo, p.hf_only)
+        for path in self._own_paths(p, others):
+            if path.is_dir():
+                shutil.rmtree(path, ignore_errors=True)
+            else:
+                path.unlink(missing_ok=True)
 
     def download_missing(self, languages: list[str]) -> None:
         for p in self.wanted(languages):

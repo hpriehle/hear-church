@@ -81,7 +81,7 @@ private struct LanguageSettings: View {
             Button("Remove", role: .destructive) { Task { problem = await model.removeLanguage(language.id) } }
             Button("Cancel", role: .cancel) {}
         } message: { language in
-            Text("This deletes its voices and frees \(Format.size(model.package(language.id)?.size_mb ?? language.sizeMB)). Your glossary for it is kept, and you can download it again at any time.")
+            Text("This deletes its voices and frees \(Format.size(model.package(language.id)?.frees_mb ?? model.package(language.id)?.size_mb ?? language.sizeMB)). Your glossary for it is kept, and you can download it again at any time.")
         }
     }
 
