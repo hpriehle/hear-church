@@ -564,7 +564,7 @@
       <td class="en">${esc(r.en)}${r.status === "skipped" ? `<span class="note">skipped — ${esc(r.note)}</span>` : ""}</td>`
       + langs.map((l) => langCell(l.code, out[l.code])).join("");
     for (const [code, x] of Object.entries(out)) {
-      const key = `${code}-counted`;
+      const key = code + "Counted";   // no "-": a dataset name can't have one before a small letter
       const L = (lags[code] = lags[code] || { cap: [], air: [] });
       if ((x.status === "aired" || x.status === "dropped") && !tr.dataset[key]) {
         tr.dataset[key] = "1";

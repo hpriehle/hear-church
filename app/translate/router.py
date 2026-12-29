@@ -81,6 +81,7 @@ class Translator:
         self._has_claude: bool | None = None
         self.sessions_started = 0
         self.last_activity = 0.0
+        self.started = False      # switched on at least once: until then new settings are only kept, nothing starts
 
     # ------------------------------------------------------------ lifecycle
     @property
@@ -101,6 +102,7 @@ class Translator:
     async def start(self) -> None:
         # The 15 GB fallback model is loaded when a run starts (or now, if Ollama is the translator),
         # so an idle server doesn't hold it in memory.
+        self.started = True
         self.last_activity = 0.0
         if not self.uses_ollama:
             self._maintain()
@@ -162,7 +164,10 @@ class Translator:
         if cfg.ollama_model != self.ollama.model and self.uses_ollama:
             self.ollama.model = cfg.ollama_model
             self.ollama.warm = False
-            asyncio.create_task(self.ollama.warm_up(self.system_prompt))
+            if self.started:
+                asyncio.create_task(self.ollama.warm_up(self.system_prompt))
+        if not self.started:
+            return
         if restart:
             self._reload_pending = True
             if self.standby:  # standby was built with the old prompt
@@ -181,6 +186,8 @@ class Translator:
 
     def restart_claude(self) -> None:
         """The Claude credentials changed: start a fresh session now (it reads data/secrets.env as it starts)."""
+        if not self.started:
+            return
         self._restart_after = 0.0
         self._spawn_failures = 0
         self._paused_until = 0.0

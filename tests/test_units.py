@@ -815,3 +815,34 @@ def test_a_wait_is_used_for_one_chunk_only():
     m.note_wait(30.0)
     m._measure(6.0, 3.0)
     assert m.wait == 0.0 and m._step == 0
+
+
+async def test_new_settings_start_nothing_for_a_language_never_switched_on(tmp_path):
+    from app.languages import LANGUAGES
+
+    def translator():
+        t = Translator(TranslateCfg(mode="claude"), {}, tmp_path, LANGUAGES["ru"])
+        t.has_claude, t.prepared = True, []
+
+        async def prepare():
+            t.prepared.append((t.cfg.claude_model, t.system_prompt))
+        t._prepare_standby = prepare
+        return t
+
+    new = TranslateCfg(mode="claude", claude_model="other")
+    off = translator()
+    off.reload(new, {}, ["es"])
+    off.restart_claude()
+    await asyncio.sleep(0)
+    assert off.prepared == [] and off._standby_task is None
+    await off.start()                      # switched on: it starts with the new settings
+    await asyncio.sleep(0)
+    assert off.prepared == [("other", off.system_prompt)] and "Spanish" in off.system_prompt
+
+    on = translator()
+    await on.start()
+    await asyncio.sleep(0)
+    on._standby_task = None
+    on.reload(new, {}, ["es"])             # a language in use restarts with them at once
+    await asyncio.sleep(0)
+    assert [m for m, _ in on.prepared] == [TranslateCfg().claude_model, "other"]
