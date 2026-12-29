@@ -17,7 +17,10 @@ import pytest
 pw = pytest.importorskip("playwright.sync_api")
 
 from test_accounts import FakeResend  # noqa: E402
-from test_hear import hear, server  # noqa: E402,F401  (fixtures)
+from test_cards_codes import new_code  # noqa: E402
+from test_hear import client, hear, server  # noqa: E402,F401  (fixtures)
+from test_stripe import keys  # noqa: E402,F401  (fixture)
+from test_web_account import fake  # noqa: E402,F401  (fixture)
 
 PHOTON = {"features": [{"geometry": {"coordinates": [-93.4555, 45.0725]},
                         "properties": {"housenumber": "1", "street": "Main Street", "city": "Maple Grove",
@@ -226,3 +229,161 @@ def test_start_then_account_then_sign_in_again(size, hear, server, tmp_path):  #
 
     assert expired == wrong, (expired, wrong)   # the same answer: no telling what was wrong
     assert limited == "Too many codes asked for. Use the last code we sent, or try again in an hour.", limited
+
+
+@pytest.fixture
+def page(request, hear, fake):  # noqa: F811
+    """A page of the size in the test's `size`, with a saved card possible (Stripe faked) and no outside requests."""
+    hear.resend = FakeResend()
+    with pw.sync_playwright() as p:
+        b = p.chromium.launch()
+        ctx = b.new_context(**VIEWPORTS[request.getfixturevalue("size")])
+        ctx.route("https://**", lambda r: r.abort())
+        ctx.route("https://checkout.stripe.com/**", lambda r: r.fulfill(body="card page"))
+        yield ctx.new_page()
+        b.close()
+
+
+def fill_start(pg, base, email):
+    pg.goto(base + "/start")
+    pg.select_option("#church", label="Catholic")
+    pg.fill("#name", "St. Anne")
+    pg.fill("#email", email)
+
+
+def finish_start(pg, hear):  # noqa: F811
+    pg.click("#continue")
+    pg.locator("#code-view").wait_for(state="visible")
+    pg.fill("#email-code", code6(pg, hear.resend, 0))
+    pg.click("#create")
+
+
+@pytest.mark.parametrize("size", VIEWPORTS)
+def test_start_code_message_and_card_box_follow_the_field(size, page, hear, client, server):  # noqa: F811
+    pg, expect = page, pw.expect
+    own = new_code(client, type="own_key")["code"]
+    promo_msg, card, form_msg = pg.locator("#promo-msg"), pg.locator("#card-box"), pg.locator("#form-msg")
+    pg.goto(f"http://localhost:{server}/start")
+
+    for new in ("NOPE-NOPA", ""):   # editing and emptying both clear the message
+        pg.fill("#promo", "NOPE-NOPE")
+        pg.click("#check-promo")
+        expect(promo_msg).to_have_text("That code isn't valid.")
+        pg.fill("#promo", new)
+        assert not promo_msg.is_visible()
+
+    for new in (own[:-1], ""):   # and bring the card box back after an own-key code
+        pg.fill("#promo", own)
+        pg.click("#check-promo")
+        expect(promo_msg).to_contain_text("uses its own translation key")
+        assert not card.is_visible()
+        pg.fill("#promo", new)
+        assert card.is_visible() and not promo_msg.is_visible()
+
+    # ---- slow replies: held here until the field has changed
+    held = []
+    pg.route("**/api/hc/codes/check", lambda r: held.append(r))
+    pg.route("**/api/hc/web/signup-code", lambda r: held.append(r))
+
+    def late(code, new, button="#check-promo", path="codes/check"):
+        pg.fill("#promo", code)
+        pg.click(button)
+        for _ in range(100):
+            if held:
+                break
+            pg.wait_for_timeout(50)
+        pg.fill("#promo", new)
+        with pg.expect_response("**/api/hc/" + path) as r:
+            held.pop().continue_()
+        r.value.finished()
+        pg.wait_for_timeout(200)   # the page's own handling of the reply
+        return r.value.status
+
+    for new in ("OTHER-ONE", ""):
+        assert late(own, new) == 200
+        assert card.is_visible() and not promo_msg.is_visible()
+        assert late("NOPE-NOPE", new) == 403
+        assert card.is_visible() and not promo_msg.is_visible()
+    assert late(own, own) == 200   # slow, but still the code in the field
+    assert promo_msg.is_visible() and not card.is_visible()
+
+    pg.select_option("#church", label="Catholic")
+    pg.fill("#name", "St. Anne")
+    pg.fill("#email", EMAIL)
+
+    def dropped():   # still on the form, no message, Continue ready for what is in the field now
+        assert pg.is_visible("#form-view") and pg.is_enabled("#continue") and card.is_visible()
+        assert not form_msg.is_visible() and not promo_msg.is_visible()
+
+    for code, status in (("NOPE-NOPE", 403), (own, 200)):
+        for new in ("OTHER-ONE", ""):
+            assert late(code, new, "#continue") == status
+            dropped()
+    assert not held and not hear.resend.sent   # no e-mail was asked for
+
+    # ---- the same while the e-mail request is on its way, answered well or badly
+    assert late("", own, "#continue", "web/signup-code") == 200
+    dropped()
+    hear.resend.configured = lambda: False   # the hub can't send e-mail
+    assert late("", own, "#continue", "web/signup-code") >= 400
+    dropped()
+    del hear.resend.configured
+
+    # ---- the next press signs up with the emptied field, not the removed code
+    pg.unroute("**/api/hc/codes/check")
+    pg.unroute("**/api/hc/web/signup-code")
+    pg.fill("#promo", "")
+    pg.click("#continue")
+    pg.locator("#code-view").wait_for(state="visible")
+    pg.fill("#email-code", code6(pg, hear.resend, 1))
+    pg.click("#create")
+    pg.wait_for_url("**/start/done")
+    assert hear.db.by_slug("st-anne")["billing"] == "credits"
+
+
+@pytest.mark.parametrize("with_card", [False, True], ids=["no-card", "card"])
+@pytest.mark.parametrize("size", VIEWPORTS)
+def test_start_stops_on_a_bad_code_and_signs_up_without_one(size, with_card, page, hear, client, server):  # noqa: F811
+    pg = page
+    own = new_code(client, type="own_key")["code"]
+    fill_start(pg, f"http://localhost:{server}", EMAIL)
+    pg.fill("#promo", "NOPE-NOPE")
+    pg.click("#continue")
+    pw.expect(pg.locator("#form-msg")).to_have_text("Check the code, or leave it empty.")
+    assert pg.inner_text("#promo-msg") == "That code isn't valid."
+    assert pg.is_visible("#form-view") and not hear.resend.sent
+    pg.fill("#promo", own)
+    assert not pg.is_visible("#form-msg") and not pg.is_visible("#promo-msg")
+    pg.click("#check-promo")
+    pg.locator("#card-box").wait_for(state="hidden")
+    pg.fill("#promo", "")
+    if with_card:
+        pg.check("#add-card")
+    finish_start(pg, hear)
+    pg.wait_for_url("https://checkout.stripe.com/**" if with_card else "**/start/done")
+    assert hear.db.by_slug("st-anne")["billing"] == "credits"
+
+
+@pytest.mark.parametrize("size", VIEWPORTS)
+def test_account_code_error_clears_and_success_stays(size, page, hear, client, server):  # noqa: F811
+    pg = page
+    good = new_code(client, type="free_hours", value=3)["code"]
+    base = f"http://localhost:{server}"
+    fill_start(pg, base, EMAIL)
+    finish_start(pg, hear)
+    pg.wait_for_url("**/start/done")
+    pg.goto(base + "/account")
+    pg.locator("#app-view").wait_for(state="visible")
+    msg = pg.locator("#code-msg")
+    for new in ("NOPE-NOPA", ""):
+        pg.fill("#promo", "NOPE-NOPE")
+        pg.click("#code-form button")
+        pw.expect(msg).to_have_text("That code isn't valid.")
+        pg.fill("#promo", new)
+        assert not msg.is_visible()
+    pg.fill("#promo", good)
+    with pg.expect_response("**/api/hc/billing"):   # the page loads itself again after redeeming
+        pg.click("#code-form button")
+    pw.expect(pg.locator("#promo")).to_have_value("")
+    pg.wait_for_timeout(300)
+    assert msg.is_visible() and "good" in msg.get_attribute("class")

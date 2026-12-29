@@ -37,19 +37,27 @@ $("add-email").onclick = () => {
 };
 
 // ---- code
+const CHECK_CODE = "Check the code, or leave it empty.";
 function codeText(r) {
   // The hub's own-key message names the provider; say it plainly here instead.
   return r.type === "own_key" ? "Code accepted: your congregation uses its own translation key. You enter it in the Mac app's AI tab." : r.message;
 }
+$("promo").oninput = () => {   // the old code's message and card choice don't count for the new one
+  HC.say($("promo-msg"), "");
+  $("card-box").hidden = false;
+  if ($("form-msg").textContent === CHECK_CODE) HC.say($("form-msg"), "");
+};
+const codeIs = (code) => $("promo").value.trim() === code;   // false: a slow reply for a code since changed
 $("check-promo").onclick = async () => {
   const code = $("promo").value.trim();
   if (!code) return HC.say($("promo-msg"), "");
   try {
     const r = await HC.call("/api/hc/codes/check", { code });
+    if (!codeIs(code)) return;
     HC.say($("promo-msg"), codeText(r), "good");
     $("card-box").hidden = r.type === "own_key";
   } catch (e) {
-    HC.say($("promo-msg"), e.message, "bad");
+    if (codeIs(code)) HC.say($("promo-msg"), e.message, "bad");
   }
 };
 
@@ -95,18 +103,20 @@ $("signup").onsubmit = async (ev) => {
   try {
     if (body.code) {   // a wrong code is told now, not after the e-mail step
       try { await HC.call("/api/hc/codes/check", { code: body.code }); } catch (e) {
-        HC.say($("promo-msg"), e.message, "bad");
-        throw new Error("Check the code, or leave it empty.");
+        if (codeIs(body.code)) HC.say($("promo-msg"), e.message, "bad");
+        throw new Error(CHECK_CODE);
       }
     }
+    if (!codeIs(body.code)) return;   // changed meanwhile: the next press uses what is in the field now
     await sendCode();
+    if (!codeIs(body.code)) return;
     $("code-email").textContent = body.email;
     $("email-code").value = "";
     HC.say($("code-msg"), "");
     view("code");
     $("email-code").focus();
   } catch (e) {
-    HC.say($("form-msg"), e.message, "bad");
+    if (codeIs(body.code)) HC.say($("form-msg"), e.message, "bad");
   } finally {
     $("continue").disabled = false;
   }
