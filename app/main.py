@@ -858,7 +858,7 @@ async def stream_lang(request: Request, code: str):
 
 
 def _stream(ch: Channel) -> StreamingResponse:
-    return mp3_response(ch.broadcaster, f"Traduction en direct ({ch.lang.name})")
+    return mp3_response(ch.broadcaster, f"Live translation ({ch.lang.code})")   # a header: ASCII, never lang.name
 
 
 def mp3_response(broadcaster: Mp3Broadcaster, name: str) -> StreamingResponse:

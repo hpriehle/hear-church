@@ -296,3 +296,34 @@ def test_removing_one_language_keeps_libraries_the_other_needs(tmp_path, monkeyp
     wo.state = "missing"
     ps._delete(zh)
     assert not (tmp_path / "x").exists() and not half.exists()
+
+
+def test_every_language_plays_on_the_computers_own_page(monkeypatch):
+    """GET /stream/<code>.mp3: the header it sends can't hold names like Русский or 中文."""
+    from types import SimpleNamespace
+
+    import numpy as np
+    from fastapi.testclient import TestClient
+
+    from app import main
+    from app.broadcast.stream import Mp3Broadcaster
+
+    class Ends(Mp3Broadcaster):   # plays what it has, then stops, so the request finishes
+        def subscribe(self):
+            sub, burst = super().subscribe()
+            sub.queue.put_nowait(None)
+            return sub, burst
+
+    channels = {}
+    for code, lang in LANGUAGES.items():
+        b = Ends(24000, 64, 2.0)
+        for _ in range(10):
+            b.feed(np.zeros(2400, np.int16))
+        channels[code] = SimpleNamespace(lang=lang, broadcaster=b)
+    monkeypatch.setattr(main.S, "pipeline", SimpleNamespace(channels=channels, on_channels=channels), raising=False)
+    monkeypatch.setattr(main.S, "settings", Settings(), raising=False)
+    monkeypatch.setattr(main, "_may_listen", lambda *a: True)
+    client = TestClient(main.app)
+    for path in ["/stream.mp3"] + [f"/stream/{code}.mp3" for code in LANGUAGES]:
+        r = client.get(path)
+        assert r.status_code == 200 and r.headers["content-type"] == "audio/mpeg" and r.content, path

@@ -381,8 +381,9 @@
   function cls(el, c) { el.classList.remove("ok", "warn", "bad"); if (c) el.classList.add(c); }
 
   function showEngine(eng) {
-    $("engineBox").hidden = !(eng && (eng.hub || eng.client));
-    if (!eng) return;
+    const linked = !!(eng && (eng.hub || eng.client));   // no engine token: {hub: null, client: null}
+    $("engineBox").hidden = !linked;
+    if (!linked) return;
     if (eng.hub) {
       const h = eng.hub;
       $("engineInfo").textContent = !h.connected ? "No engine connected: meetings run on this server."
