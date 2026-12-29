@@ -324,7 +324,7 @@ class Packages:
             part = archive.with_name(archive.name + ".part")
             if part.exists():
                 n += part.stat().st_size
-            elif archive.exists():   # downloaded, being checked and unpacked
+            elif archive.exists() or wolof_asr.installed(p.model):   # downloaded: being checked and unpacked, or just done
                 n += p.model["size"]
         if p.libs:
             archive = LIBS_DIR / f'{p.libs["id"]}.tar.gz'

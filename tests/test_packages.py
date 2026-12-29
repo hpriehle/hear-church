@@ -297,3 +297,16 @@ async def test_a_finished_download_clears_what_a_killed_one_left(hub, monkeypatc
     packs = _packs(wo=("org/voice",))
     await packs._download(packs.items["wo"])
     assert packs.items["wo"].state == "ready" and not dead.exists()
+
+
+def test_a_models_count_stays_up_once_its_archive_is_unpacked_and_deleted(hub):
+    model = {"id": "wolof-asr-x", "url": "", "sha256": "", "size": 5}
+    p = pk.Package("speech-wo", "Wolof", 1, model=model, state="downloading")
+    archive = pk.wolof_asr.MODELS_DIR / "wolof-asr-x.tar.gz"
+    archive.parent.mkdir()
+    archive.write_bytes(b"12345")
+    assert pk.Packages._done_bytes(p) == 5
+    (archive.parent / "wolof-asr-x").mkdir()
+    (archive.parent / "wolof-asr-x" / "config.json").write_text("{}")
+    archive.unlink()
+    assert pk.Packages._done_bytes(p) == 5   # not back to 0 just before it is ready
