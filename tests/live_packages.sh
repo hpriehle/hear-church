@@ -10,7 +10,7 @@ port() { python3 -c "import socket;s=socket.socket();s.bind(('127.0.0.1',0));pri
 P=$(port); F=$(port); sed "s#https://hearchurch.com/download#http://127.0.0.1:$F#" $L/wolof-libs-7fbff2959944.json > $D/src/wolof_libs.json
 python3 -m http.server $F --bind 127.0.0.1 --directory $L >/dev/null 2>&1 &
 cd $D/src; HEARCHURCH_HOME=$D/home HF_HOME=$D/hf $W/.venv/bin/python -m app --no-browser --translator ollama --port $P > $D/log 2>&1 &
-U="http://localhost:$P/api/packages"; until curl -fs $U >/dev/null; do sleep 1; done
+U="http://localhost:$P/api/packages"; curl -fs --retry 60 --retry-delay 1 --retry-connrefused $U >/dev/null
 post() { curl -s -XPOST $U/$1 -H 'content-type: application/json' -d "$2" -o /dev/null; }
 post download '{"languages":["zh","wo"]}'; $W/tests/swift_texts.sh "$U?languages=zh,wo" | grep LIVE
 while curl -s "$U?languages=zh,wo" | grep -q '"downloading"'; do sleep 2; done
