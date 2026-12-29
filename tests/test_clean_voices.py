@@ -1,6 +1,7 @@
 """French Tom and Spanish claude → siwis and sharvard: new installs, installs that keep an old voice, and the setting."""
 import asyncio
 import json
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -140,4 +141,4 @@ def test_sharvard_speaks_with_its_female_speaker(install):
 def test_the_conversation_page_uses_the_same_female_voice(install, overrides, voice):
     install(ALD, CLAUDE, SHARVARD, overrides=overrides)
     assert len(talk.TalkSession._synth("es", "Hola."))
-    assert [p.rsplit("/", 1)[1] for p in engines._PIPER_LOADED] == [f"{voice}.onnx"]
+    assert [Path(p).name for p in engines._PIPER_LOADED] == [f"{voice}.onnx"]

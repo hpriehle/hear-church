@@ -320,7 +320,7 @@ async def test_another_programs_half_file_in_a_shared_repo_survives(hub, running
 
     vocab = hub("org/bert", "vocab.txt", b"vocab")
     _listing("org/bert", **{"vocab.txt": "etag-vocab", "weights": "etag-weights"})
-    ours, weights, unknown = _half("org/bert", "etag-vocab"), _half("org/bert", "etag-weights"), _half("org/bert", "etag-?")
+    ours, weights, unknown = _half("org/bert", "etag-vocab"), _half("org/bert", "etag-weights"), _half("org/bert", "etag-unknown")
     folder = pk._hf_dir("org/bert")
     if cut_short:   # their download moved main to a newer version, none of it finished: whose the rest is, is unknown
         (folder / "refs" / "main").write_text("d" * 40)
