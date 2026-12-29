@@ -17,7 +17,7 @@ import pytest
 pw = pytest.importorskip("playwright.sync_api")
 
 from test_accounts import FakeResend  # noqa: E402
-from test_cards_codes import new_code  # noqa: E402
+from test_cards_codes import new_code, save_card  # noqa: E402
 from test_hear import client, hear, server  # noqa: E402,F401  (fixtures)
 from test_stripe import keys  # noqa: E402,F401  (fixture)
 from test_web_account import fake  # noqa: E402,F401  (fixture)
@@ -362,6 +362,23 @@ def test_start_stops_on_a_bad_code_and_signs_up_without_one(size, with_card, pag
     finish_start(pg, hear)
     pg.wait_for_url("https://checkout.stripe.com/**" if with_card else "**/start/done")
     assert hear.db.by_slug("st-anne")["billing"] == "credits"
+
+
+@pytest.mark.parametrize("link", [False, True], ids=["card", "link"])
+@pytest.mark.parametrize("size", VIEWPORTS)
+def test_saved_method_is_named_on_start_and_account(size, link, page, hear, client, server, fake):  # noqa: F811
+    pg, base = page, f"http://localhost:{server}"
+    fill_start(pg, base, EMAIL)
+    finish_start(pg, hear)
+    pg.wait_for_url("**/start/done")
+    fake.link = link
+    save_card(client, hear, fake, hear.db.by_slug("st-anne"))
+    pg.goto(base + "/start/done")
+    pw.expect(pg.locator("#card-note")).to_have_text("Link saved." if link else "Card saved: visa ••4242.")
+    pg.goto(base + "/account#billing")
+    pw.expect(pg.locator("#card-row .grow")).to_have_text("Link" if link else "Visa ••4242 expires 12/30")
+    text = pg.inner_text("body")
+    assert not re.search(r"null|undefined|••(?!4242)", text), text
 
 
 @pytest.mark.parametrize("size", VIEWPORTS)
