@@ -125,6 +125,8 @@ enum HubClient {
     /// The congregation's saved card, as Stripe describes it (the card itself stays at Stripe).
     struct Card: Equatable {
         let brand: String; let last4: String; let expMonth: Int?; let expYear: Int?
+        /// Link (Stripe's saved-payment option) isn't a card: the billing texts name it.
+        var isLink: Bool { brand == "link" }
         var label: String {
             let b = brand.isEmpty ? "Card" : brand == "amex" ? "Amex" : brand.prefix(1).uppercased() + brand.dropFirst()
             return last4.isEmpty ? b : "\(b) ••••\(last4)"

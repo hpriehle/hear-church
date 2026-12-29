@@ -952,7 +952,7 @@ private struct BillingSettings: View {
                     if !oneClick && b.canSaveCard {
                         Toggle("Save this card for 1-click top-ups", isOn: $saveCard)
                     }
-                    if let buying { ProgressView(oneClick ? "Charging your card for $\(buying)…" : "Opening the payment page…").controlSize(.small) }
+                    if let buying { ProgressView(oneClick ? "Charging \(b.card?.isLink == true ? "Link" : "your card") for $\(buying)…" : "Opening the payment page…").controlSize(.small) }
                     if let note { Text(note).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
                 } else {
                     Text("Buying credit isn't available yet. Write to support@hearchurch.com.").foregroundStyle(.secondary)
@@ -962,7 +962,7 @@ private struct BillingSettings: View {
                 Text("Buy hours")
             } footer: {
                 Text(oneClick
-                     ? "One click charges your saved card (\(b.card?.label ?? "")). Hours don't expire. Unused hours can be refunded on request. The receipt goes to the congregation's main e-mail."
+                     ? "One click charges your saved \(b.card?.isLink == true ? "Link" : "card (\(b.card?.label ?? ""))"). Hours don't expire. Unused hours can be refunded on request. The receipt goes to the congregation's main e-mail."
                      : "Hours don't expire. Unused hours can be refunded on request. A secure payment page opens in your browser; the receipt goes to the congregation's main e-mail.")
                     .font(.caption).foregroundStyle(.secondary)
             }
@@ -995,13 +995,15 @@ private struct BillingSettings: View {
                     }
                 }
             } header: {
-                Text("Card")
+                Text(b.card?.isLink == true ? "Link" : "Card")
             } footer: {
-                Text("The card is saved with Stripe, on Stripe's own page; Hear Church only sees its brand and last 4 digits.")
+                Text(b.card?.isLink == true
+                     ? "You sign in to Link on Stripe's secure page; Hear Church only saves that you use Link."
+                     : "The card is saved with Stripe, on Stripe's own page; Hear Church only sees its brand and last 4 digits.")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            .confirmationDialog("Remove the saved card?", isPresented: $confirmRemove) {
-                Button("Remove card", role: .destructive) { Task { await removeCard() } }
+            .confirmationDialog(b.card?.isLink == true ? "Remove Link?" : "Remove the saved card?", isPresented: $confirmRemove) {
+                Button(b.card?.isLink == true ? "Remove Link" : "Remove card", role: .destructive) { Task { await removeCard() } }
             } message: {
                 Text("Buying will open Stripe's payment page again, and automatic top-up turns off.")
             }
@@ -1026,7 +1028,7 @@ private struct BillingSettings: View {
             } footer: {
                 Text(b.card == nil
                      ? "Save a card to turn this on."
-                     : "After a meeting, if fewer than \(Self.hours(b.autoTopUp.belowHours)) paid hour is left, your card is charged for this bundle: never during a meeting, at most once a day. Each time, the main e-mail gets a note. If the card fails, automatic top-up turns off.")
+                     : "After a meeting, if fewer than \(Self.hours(b.autoTopUp.belowHours)) paid hour is left, \(b.card?.isLink == true ? "Link" : "your card") is charged for this bundle: never during a meeting, at most once a day. Each time, the main e-mail gets a note. If \(b.card?.isLink == true ? "the payment" : "the card") fails, automatic top-up turns off.")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }

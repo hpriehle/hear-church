@@ -110,13 +110,13 @@ public sealed class BillingTab : SettingsTab
                 rows.Add(save);
             }
             if (_buying is { } usd)
-                rows.Add(Ui.Row(8, Ui.Busy(), Ui.T(OneClick ? $"Charging your card for ${usd}…" : "Opening the payment page…", Ui.Callout, Ui.Secondary)));
+                rows.Add(Ui.Row(8, Ui.Busy(), Ui.T(OneClick ? $"Charging {(b.Card?.IsLink == true ? "Link" : "your card")} for ${usd}…" : "Opening the payment page…", Ui.Callout, Ui.Secondary)));
             if (_note != null) rows.Add(Ui.T(_note, Ui.Callout, Ui.Secondary));
         }
         else rows.Add(Ui.T("Buying credit isn't available yet. Write to support@hearchurch.com.", Ui.Body, Ui.Secondary));
         if (_problem != null) rows.Add(Ui.T(_problem, Ui.Body, Ui.Red, select: true));
         return Ui.Group("Buy hours", OneClick
-            ? $"One click charges your saved card ({b.Card?.Label}). Hours don't expire. Unused hours can be refunded on request. The receipt goes to the congregation's main e-mail."
+            ? $"One click charges your saved {(b.Card?.IsLink == true ? "Link" : $"card ({b.Card?.Label})")}. Hours don't expire. Unused hours can be refunded on request. The receipt goes to the congregation's main e-mail."
             : "Hours don't expire. Unused hours can be refunded on request. A secure payment page opens in your browser; the receipt goes to the congregation's main e-mail.",
             rows.ToArray());
     }
@@ -141,7 +141,9 @@ public sealed class BillingTab : SettingsTab
             add.IsEnabled = !_cardBusy;
             row = Ui.Field(Ui.T("No card saved", Ui.Body, Ui.Secondary), add);
         }
-        return Ui.Group("Card", "The card is saved with Stripe, on Stripe's own page; Hear Church only sees its brand and last 4 digits.", row);
+        return b.Card?.IsLink == true
+            ? Ui.Group("Link", "You sign in to Link on Stripe's secure page; Hear Church only saves that you use Link.", row)
+            : Ui.Group("Card", "The card is saved with Stripe, on Stripe's own page; Hear Church only sees its brand and last 4 digits.", row);
     }
 
     private UIElement Auto(HubClient.Billing b)
@@ -156,7 +158,7 @@ public sealed class BillingTab : SettingsTab
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(pick, "Bundle");
         return Ui.Group("Automatic top-up", b.Card == null
                 ? "Save a card to turn this on."
-                : $"After a meeting, if fewer than {Hours(a.BelowHours)} paid hour is left, your card is charged for this bundle: never during a meeting, at most once a day. Each time, the main e-mail gets a note. If the card fails, automatic top-up turns off.",
+                : $"After a meeting, if fewer than {Hours(a.BelowHours)} paid hour is left, {(b.Card?.IsLink == true ? "Link" : "your card")} is charged for this bundle: never during a meeting, at most once a day. Each time, the main e-mail gets a note. If {(b.Card?.IsLink == true ? "the payment" : "the card")} fails, automatic top-up turns off.",
             on, Ui.Field(Ui.T("Bundle"), pick));
     }
 
@@ -310,7 +312,8 @@ public sealed class BillingTab : SettingsTab
     private async Task RemoveCard()
     {
         if (AppModel.DeviceToken is not { } token) return;
-        if (!await Ui.Confirm(XamlRoot, "Remove the saved card?", "Buying will open Stripe's payment page again, and automatic top-up turns off.", "Remove card"))
+        var link = Model.Billing?.Card?.IsLink == true;
+        if (!await Ui.Confirm(XamlRoot, link ? "Remove Link?" : "Remove the saved card?", "Buying will open Stripe's payment page again, and automatic top-up turns off.", link ? "Remove Link" : "Remove card"))
             return;
         _cardBusy = true;
         Refresh();

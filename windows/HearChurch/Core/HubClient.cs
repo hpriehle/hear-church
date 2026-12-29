@@ -129,6 +129,8 @@ public static class HubClient
     /// <summary>The congregation's saved card, as Stripe describes it (the card itself stays at Stripe).</summary>
     public sealed record Card(string Brand, string Last4, int? ExpMonth, int? ExpYear)
     {
+        /// <summary>Link (Stripe's saved-payment option) isn't a card: the billing texts name it.</summary>
+        public bool IsLink => Brand == "link";
         private string B => Brand.Length == 0 ? "Card" : Brand == "amex" ? "Amex" : char.ToUpperInvariant(Brand[0]) + Brand[1..];
         public string Label => Last4.Length == 0 ? B : $"{B} ••••{Last4}";
         /// <summary>"Visa ••4242": in the question before a 1-click purchase.</summary>
