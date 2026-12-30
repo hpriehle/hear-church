@@ -235,7 +235,7 @@ the Riga windows carry. Measured on `base`, 3 cores, 120 s of each kind of sound
 
 ## A meeting started while speech recognition loads
 
-Added Dec 30, 2026. A meeting started right after launch lost its first lines ("speech recognition 21s behind:
+Added Dec 30, 2026. The first table is from before the changes under "A computer that can't keep up". A meeting started right after launch lost its first lines ("speech recognition 21s behind:
 skipping to newer speech"): the skip-ahead counted the time the model took to load as being behind. A line begun
 before recognition was ready, also the one being said at that moment, is now recognised, captioned and voiced however
 late it is, up to `MAX_HELD_S` (240 s, `app/channel.py`): the limit lines waiting for a voice already have, past which
@@ -257,13 +257,62 @@ the real translator, meeting started as soon as the app answered. "Late" = at th
 
 One run per column, and the load differs between them (other jobs), so only the first three rows are the change alone.
 
-**The cost on a computer that can't keep up:** it recognises the held lines first, and what is said meanwhile is then
-skipped in one go. In the `small` run (1.8 s of work per second of speech at the step-down, more before it) the five
-held lines took over two minutes, and the next 12 lines (about 105 s of speech) were skipped: the first line after
-them was the last of the talk. On `base` a busier run (load 9.2) skipped 2 lines,
-about 18 s. The gap is roughly the length of the held
-lines times the work per second of speech, less 12 s (worked out, not measured), and the held lines are the loading
-time plus up to one line (10 s).
+### A computer that can't keep up
+
+On a computer slower than speech the held lines are recognised first, and what is said meanwhile is skipped in one go.
+Measured with the first version of this fix (57073e6), `small`, one meeting on 2 of the Beelink's 4 cores (1.3 to 1.7 s
+of work per second of speech, Riga's Intel Mac: 1.2 to 1.8):
+
+- **Where the time went:** 21 to 35 s per line of up to 9.4 s. The five held lines took about 90 to 135 s after
+  loading, and 10 and 12 lines were skipped. The step-down came after the sixth line, so after the skipping.
+- **Half of that work was done twice.** Every line went through Whisper's encoder to find its language and again to
+  write its words, and the encoder always works on 30 s of sound, however short the line. The measured work per second
+  of speech left the first pass out, so the real load was higher than the reports say.
+
+Two changes, both only where recognition runs on the CPU:
+
+- **The encoder runs once per line** (`_encode_once`, `app/stt.py`), at any time in a meeting. Same words out. Alone on
+  2 cores: `small` 13 to 17 s per 9 s line before, 9 s after; `base` 7 s before, 3.5 s after.
+- **One held line that takes more than 8 s of work steps down at once** (`HELD_STEP_S`; a full line is 8 s), instead of
+  after six lines. Not when Whisper was unsure of the line (retries are slow on any CPU), only to a model already on
+  disk, and never by starting a download. Lines that were not held are judged as before.
+
+English into French and Spanish, 150 s (18 lines), real voices and translator, two runs each ("a / b"). Latest line =
+its voice starts, the later language:
+
+| | Before (57073e6) | After |
+|---|---|---|
+| **One meeting on 2 cores** | | |
+| Box load, median | 10.8 / 8.4 | 6.1 / 6.7 |
+| Lines skipped by recognition | 12 / 10 | 0 / 1 |
+| Longest block skipped | 105 / 61 s | 0 / 8 s |
+| Lines heard in both languages | 5 / 5 | 17 / 17 |
+| Latest line heard | 136 / 92 s | 43 / 39 s |
+| **Two meetings at once, 2 cores each (slower still)** | | |
+| Box load, median | 7.7 / 7.6 | 14.2 / 14.2 |
+| Lines skipped by recognition | 11 / 11 | 4 / 5 |
+| Longest block skipped | 79 / 79 s | 26 / 26 s |
+| Lines heard in both languages | 4 / 4 | 14 / 13 |
+| Latest line heard | 107 / 109 s | 63 / 63 s |
+
+A longer talk (300 s, 39 lines), one meeting on 2 cores with other jobs on the box as well, one run each at about the
+same load (14.9 before, 14.7 after): lines skipped 30 / 11, longest block 227 / 35 s, lines heard in both languages
+5 / 19, latest line 218 / 68 s.
+
+With the encoder change alone (two meetings at once, one run): 9 lines heard, longest block 60 s, latest line 91 s.
+Both changes are needed. In the slower setups even `base` took about as long as the speech, so nothing is left to catch
+up with: three or four lines are skipped after the held ones, and a line is 60 s late or more. Skipping some of the
+held lines instead (not tried) would lose as much speech, only earlier.
+
+A computer that keeps up is unchanged (`tiny`, 20 s of extra load, 50 s of speech, box load 14.1 and 14.5): all 7
+lines heard before and after, none skipped, no step-down.
+
+This is mostly the first meeting on a new slow computer: the step-down is remembered (above), so the next launch starts
+on `base`. It comes back after 30 days, in a new version of the app, or while `base` is not on disk.
+
+**Late for how long** (one meeting on 2 cores, after): captions are under 20 s late from the fourth or fifth line on.
+The voice still has the held lines to play first: French is about 20 s late at the end of the 150 s, Spanish 30 to
+37 s, as in the next section.
 
 ### The voice of the lines after them
 

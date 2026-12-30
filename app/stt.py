@@ -148,6 +148,8 @@ STEP_DOWN_RTF = 0.8
 STEP_DOWN_WAIT_S = 4.0
 RTF_WINDOW = 8           # judged on the last this many chunks (one slow chunk alone never steps down)
 RTF_MIN_CHUNKS = 6       # chunks measured on a model before it can be judged too slow
+HELD_STEP_S = 8.0        # ... but one line held while the model loaded is enough when it took more work than a full
+                         # line is long (vad.target_max_s): with lines waiting, each slow one costs a later one
 RTF_MIN_AUDIO_S = 2.0    # shorter chunks say little about speed
 # A step-down is remembered (SttCfg.stepped, in the overrides file), so the next launch starts on the smaller model
 # instead of repeating the slow first minute. The larger model gets one more try after this long, or in a new
@@ -178,6 +180,19 @@ def _cuda_usable() -> bool:
     return _CUDA
 
 
+def _encode_once(encode):
+    """`encode`, answering from its last result when asked for the same sound again. A line goes through Whisper's
+    encoder to find its language and again to write its words: on a CPU about half of the work per line
+    (docs/intel-lag.md)."""
+    last: list = [None, None]
+
+    def once(features: np.ndarray):
+        if last[0] is None or not np.array_equal(last[0], features):
+            last[:] = features, encode(features)
+        return last[1]
+    return once
+
+
 class Transcriber:
     def __init__(self, cfg: SttCfg):
         self.cfg = cfg
@@ -188,7 +203,10 @@ class Transcriber:
         self.load_s = 0.0
         self.rtf = 0.0             # seconds of work per second of speech, last RTF_WINDOW chunks (faster-whisper)
         self.wait = 0.0            # median seconds a line waited for its turn, last RTF_WINDOW chunks (faster-whisper)
+        self._held = False         # that chunk was held while the model loaded (note_wait)
         self._recent: deque[tuple[float, float, float]] = deque(maxlen=RTF_WINDOW)   # (speech s, work s, waited s)
+        self._unsure = False       # the last chunk was tried again or gave no text: slow for its sound, not the computer
+        self._detect_s = 0.0       # work already done on the chunk about to be recognised: finding its language
         self._next_wait = 0.0      # how long the chunk about to be recognised waited in the queue (note_wait)
         self._step = self._remembered_step()   # sizes stepped down from cfg.faster_whisper_model
         self.stepped_down = ""     # what the operator is told when it happened
@@ -244,14 +262,16 @@ class Transcriber:
         english_only = (self.cfg.languages or [self.cfg.language]) == ["en"]
         return size + ".en" if en and english_only else size
 
-    def note_wait(self, seconds: float) -> None:
-        """The pipeline, before the next chunk: how long it waited in the queue for speech recognition."""
-        self._next_wait = max(0.0, seconds)
+    def note_wait(self, seconds: float, held: bool = False) -> None:
+        """The pipeline, before the next chunk: how long it waited in the queue for speech recognition, and whether
+        it was held while recognition loaded."""
+        self._next_wait, self._held = max(0.0, seconds), held
 
     def _measure(self, audio_s: float, work_s: float) -> None:
         """Track the real-time factor and the queue wait; step down one model size when this CPU can't keep up with
         the speaker: too slow on average, or lines waiting too long for their turn."""
-        waited, self._next_wait = self._next_wait, 0.0
+        waited, held = self._next_wait, self._held
+        self._next_wait, self._held = 0.0, False
         if self.engine != "faster-whisper" or audio_s < RTF_MIN_AUDIO_S:
             return
         self._recent.append((audio_s, work_s, waited))
@@ -259,7 +279,9 @@ class Transcriber:
         waits = sorted(q for _, _, q in self._recent)
         self.wait = waits[len(waits) // 2]
         slow, behind = self.rtf > STEP_DOWN_RTF, self.wait > STEP_DOWN_WAIT_S
-        if len(self._recent) < RTF_MIN_CHUNKS or not (slow or behind):
+        early = held and not self._unsure and work_s > HELD_STEP_S and not _cuda_usable()
+        slow = slow or early
+        if not early and (len(self._recent) < RTF_MIN_CHUNKS or not (slow or behind)):
             return
         before = self._fw_wanted()
         self._step += 1
@@ -269,7 +291,8 @@ class Transcriber:
             return
         if not self._on_disk(after):   # e.g. installed before it was part of the download: fetch it, step later
             self._step -= 1
-            self._fetch(after)
+            if len(self._recent) >= RTF_MIN_CHUNKS:
+                self._fetch(after)
             return
         if slow:
             self.stepped_down = (f"Speech recognition was too slow on this computer ({self.rtf:.2f}s of work per "
@@ -309,7 +332,9 @@ class Transcriber:
                 global _CUDA
                 _CUDA = False
                 log.warning("NVIDIA GPU found but not usable for speech recognition (%s): using the CPU", e)
-        return WhisperModel(path, device="cpu", compute_type="int8")
+        model = WhisperModel(path, device="cpu", compute_type="int8")
+        model.encode = _encode_once(model.encode)
+        return model
 
     @staticmethod
     def _on_disk(name: str) -> bool:
@@ -372,7 +397,14 @@ class Transcriber:
             self._fw_sync()
             if self._fw_name.endswith(".en"):
                 return {}
-            _lang, _p, all_probs = self._fw_model.detect_language(audio)
+            if _cuda_usable():
+                _lang, _p, all_probs = self._fw_model.detect_language(audio)
+            else:
+                t0 = time.monotonic()
+                # Without the last frame, as transcribe() cuts it: the same features, so _encode_once applies.
+                features = self._fw_model.feature_extractor(audio)[..., :-1]
+                _lang, _p, all_probs = self._fw_model.detect_language(features=features)
+                self._detect_s = time.monotonic() - t0
             probs = dict(all_probs)
         return {str(c): float(p) for c, p in probs.items()}
 
@@ -414,8 +446,10 @@ class Transcriber:
                 best_of=5 if _cuda_usable() else FW_CPU_BEST_OF,
                 vad_filter=False,
             )
+            found = list(seg_iter)
+            self._unsure = not found or any(s.temperature > 0 for s in found)
             segs = [{"text": s.text, "no_speech_prob": s.no_speech_prob, "avg_logprob": s.avg_logprob,
-                     "compression_ratio": s.compression_ratio} for s in seg_iter]
+                     "compression_ratio": s.compression_ratio} for s in found]
             text = "".join(s["text"] for s in segs)
         if not segs:
             return _clean(text), 1.0, -2.0, 0.0
@@ -441,8 +475,9 @@ class Transcriber:
         text = _clean(text)
         res = SttResult(text=text, ms=(time.monotonic() - t0) * 1000, no_speech_prob=nsp, avg_logprob=alp,
                         language=language or self.cfg.language)
+        detect_s, self._detect_s = self._detect_s, 0.0
         if not reloaded:   # a chunk that also loaded a model (or another model's) says nothing about Whisper's speed
-            self._measure(len(audio) / 16000, res.ms / 1000)
+            self._measure(len(audio) / 16000, res.ms / 1000 + detect_s)
         low = text.lower().strip(" .!?,")
         if not text:
             res.dropped_reason = "empty"

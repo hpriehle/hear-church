@@ -9,10 +9,10 @@ import numpy as np
 from app import channel, pipeline
 from app.broadcast.mixer import Mixer
 from app.channel import Channel
-from app.config import BacklogCfg, Settings
+from app.config import BacklogCfg, Settings, SttCfg, VadCfg
 from app.metrics import ChunkRecord, LangResult
 from app.pipeline import Pipeline
-from app.stt import SttResult
+from app.stt import HELD_STEP_S, SttResult, Transcriber, _encode_once
 
 LIMIT = 0.3      # stands in for the 12 s of backlog.stt_behind_s
 
@@ -22,14 +22,15 @@ class Stt:
 
     def __init__(self, engine, load_s, work_s):
         self.engine, self.load_s, self.work_s = engine, load_s, work_s
-        self.heard, self.waits = [], []
+        self.heard, self.waits, self.held = [], [], []
 
     def load(self):
         time.sleep(self.load_s)
         self.ready = True
 
-    def note_wait(self, s):
+    def note_wait(self, s, held=False):
         self.waits.append(s)
+        self.held.append(held)
 
 
 async def _meeting(monkeypatch, engine="faster-whisper", load_s=0.0, work_s=0.0, early=0, across=0, late=0,
@@ -95,6 +96,7 @@ async def test_slow_recognition_still_skips_to_newer_speech(monkeypatch):
 async def test_lines_said_after_loading_follow_the_normal_limit(monkeypatch):
     p, stt, _ = await _meeting(monkeypatch, load_s=LIMIT * 2, work_s=LIMIT * 0.7, early=3, late=3)
     assert stt.heard == [0, 1, 2, 5] and p.stt_skipped == 2
+    assert stt.held == [True, True, True, False]
 
 
 async def test_the_line_being_said_when_loading_ends_is_recognised(monkeypatch):
@@ -111,6 +113,94 @@ async def test_held_lines_have_an_upper_bound(monkeypatch):
 async def test_apple_silicon_never_skips_and_holds_nothing(monkeypatch):
     p, stt, done = await _meeting(monkeypatch, engine="mlx", load_s=LIMIT * 3, early=4)
     assert stt.heard == [0, 1, 2, 3] and not any(p.stt_held(r) for r in done)
+
+
+def _small(monkeypatch, on_disk=True):
+    t = Transcriber(SttCfg(engine="faster-whisper", faster_whisper_model="small", language="ru"))
+    fetched = []
+    monkeypatch.setattr(t, "_on_disk", lambda name: on_disk)
+    monkeypatch.setattr(t, "_fetch", fetched.append)
+    return t, fetched
+
+
+def test_one_held_line_that_takes_longer_than_a_full_line_steps_down(monkeypatch):
+    assert HELD_STEP_S == VadCfg().target_max_s
+    t, _ = _small(monkeypatch)
+    t.note_wait(0.0, held=True)
+    t._measure(3.0, HELD_STEP_S - 1)         # slow for a short line, but a long one may still keep up: not yet
+    assert t._fw_wanted() == "small"
+    t.note_wait(0.0, held=True)
+    t._measure(7.0, HELD_STEP_S + 1)
+    assert t._fw_wanted() == "base" and "too slow" in t.stepped_down
+
+
+def test_a_slow_line_that_was_not_held_is_judged_as_before(monkeypatch):
+    t, _ = _small(monkeypatch)
+    t.note_wait(0.0, held=True)
+    t._measure(7.0, 3.0)
+    t._measure(7.0, HELD_STEP_S + 1)
+    assert t._fw_wanted() == "small" and not t.stepped_down
+
+
+def test_a_held_line_whisper_was_unsure_of_says_nothing_about_the_computer(monkeypatch):
+    """Noise is tried again at higher temperatures: slow on any CPU, and a step-down is remembered for 30 days."""
+    t, _ = _small(monkeypatch)
+    t.note_wait(0.0, held=True)
+    t._unsure = True
+    t._measure(7.0, HELD_STEP_S + 1)
+    assert t._fw_wanted() == "small"
+
+
+def test_a_slow_held_line_on_an_nvidia_gpu_is_judged_as_before(monkeypatch):
+    monkeypatch.setattr("app.stt._cuda_usable", lambda: True)
+    t, _ = _small(monkeypatch)
+    t.note_wait(0.0, held=True)
+    t._measure(7.0, HELD_STEP_S + 1)
+    assert t._fw_wanted() == "small"
+
+
+def test_held_lines_never_start_a_download(monkeypatch):
+    t, fetched = _small(monkeypatch, on_disk=False)
+    for _ in range(5):
+        t.note_wait(0.0, held=True)
+        t._measure(7.0, HELD_STEP_S + 1)
+    assert t._fw_wanted() == "small" and fetched == []
+    t._measure(7.0, HELD_STEP_S + 1)         # six lines: the ordinary rule, which fetches it as before
+    assert fetched == ["base"]
+
+
+def test_a_line_goes_through_the_encoder_once():
+    """Finding the language and writing the words ask for the same sound; the next line is a new one."""
+    ran = []
+    enc = _encode_once(lambda f: ran.append(1) or len(ran))
+    a, b = np.zeros((80, 100)), np.ones((80, 100))
+    assert [enc(a), enc(a.copy()), enc(b), enc(b[:, :50])] == [1, 1, 2, 3]
+
+
+def test_transcribing_reuses_the_encoding_of_the_language_detection(monkeypatch):
+    """With faster-whisper itself: both calls must hand the encoder identical features, or nothing is saved."""
+    from faster_whisper.feature_extractor import FeatureExtractor
+    from faster_whisper.transcribe import WhisperModel
+
+    class Encoded(Exception):
+        pass
+    ran = []
+
+    def encode(features):
+        ran.append(features)
+        return "encoded"
+    m = WhisperModel.__new__(WhisperModel)
+    m.feature_extractor, m.encode = FeatureExtractor(), _encode_once(encode)
+    m.model = SimpleNamespace(is_multilingual=True, detect_language=lambda e: [[("<|en|>", 1.0)]])
+    monkeypatch.setattr("app.stt._cuda_usable", lambda: False)
+    t = Transcriber(SttCfg(engine="faster-whisper", faster_whisper_model="small", languages=["en", "ru"]))
+    t._fw_model, t._fw_name = m, "small"
+    audio = np.random.default_rng(1).normal(0, 0.1, 5 * 16000).astype(np.float32)
+    assert t.language_probs(audio) == {"en": 1.0} and len(ran) == 1
+    # What transcribe() encodes: its first window (faster_whisper/transcribe.py, generate_segments).
+    from faster_whisper.audio import pad_or_trim
+    features = m.feature_extractor(audio, chunk_length=None)
+    assert m.encode(pad_or_trim(features[:, 0:features.shape[-1] - 1])) == "encoded" and len(ran) == 1
 
 
 def _voicing(monkeypatch, pcm):

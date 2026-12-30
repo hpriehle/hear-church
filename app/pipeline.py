@@ -489,7 +489,8 @@ class Pipeline:
                     continue
                 note_wait = getattr(self.stt, "note_wait", None)
                 if note_wait:   # the time it queued behind earlier speech (not because the model was loading)
-                    note_wait(0.0 if self.stt_held(chunk) else time.monotonic() - chunk.t_cut)
+                    held = self.stt_held(chunk)
+                    note_wait(0.0 if held else time.monotonic() - chunk.t_cut, held)
                 res = await self.loop.run_in_executor(self.stt_exec, self._recognise, chunk.audio, self.source)
             except Exception as e:
                 log.exception("stt failed")
