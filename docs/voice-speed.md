@@ -84,15 +84,18 @@ two cores busy, less than the spread between lines (worst 1.09 to 1.65): no clea
 **Chinese: a second model.** Finding the pronunciation takes 0.2 of the length before the voice starts. One thread, or
 two without busy-waiting, was not reliably faster. Measured again at load 5.6 with two cores busy: 0.45.
 
-## The choice for Ukrainian
+## The choice for Ukrainian (open: Harrison picks by listening)
 
-Lighter published voices, measured side by side with two cores busy (load 5):
+Until he does, Ukrainian stays slower than speech on a computer without a fast graphics chip, and lines get skipped.
+Seconds to make a long line / seconds it lasts, two cores busy (load 5), all three measured in turn:
 
-| Voice | Make / length, long line | Download | Licence of the recordings |
-|---|---|---|---|
-| `uk_UA-tetiana-high` (now) | 2.43 | 114 MB | Apache-2.0 (docs/licence-check.md) |
-| `uk_UA-ukrainian_tts-medium`, its speaker "tetiana" | 0.26 | 77 MB | CC0 |
-| `uk_UA-lada-medium`, another woman | 0.26 | 63 MB | Apache-2.0 |
+| Option | Make / length | Download | Licence of the recordings | Same text to hear |
+|---|---|---|---|---|
+| Keep `uk_UA-tetiana-high` | 2.43 | 114 MB | Apache-2.0 (docs/licence-check.md) | https://uplink.clntacq.com/s/V45ZSlT4719nesRQhCllVQ |
+| `uk_UA-ukrainian_tts-medium`, its speaker "tetiana" | 0.26 | 77 MB | CC0 | https://uplink.clntacq.com/s/203QOxI0hEsb_xlRcpa2EQ |
+| `uk_UA-lada-medium`, another woman | 0.26 (0.33 in the checker's run) | 63 MB | Apache-2.0 | https://uplink.clntacq.com/s/s9IsbfhK-r0g1fb-0RxSlQ |
 
-Both would sound different: this is for Harrison to pick by listening. The other Ukrainian voice offered today,
-`uk_UA-oleksa-high`, has the same size and quality level as tetiana, so it is probably as slow (not measured).
+The two lighter ones would sound different. A switch is its own task and also has to settle: every computer, or only
+those without a fast graphics chip; and what happens to churches that already have the current voice. The other
+Ukrainian voice offered today, `uk_UA-oleksa-high`, has the same size and quality level as tetiana-high, so it is
+probably as slow (not measured).
