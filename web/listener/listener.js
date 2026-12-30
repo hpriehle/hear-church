@@ -372,7 +372,8 @@
     showMute();
     if (MODE === "stream") {
       if (audio.paused || !audio.src) { setState(U.loading); startStream(); }
-      else setState(U.live, "live");
+      else if (audio.readyState >= 3) setState(U.live, "live");
+      else setState(U.loading);   // still loading, or stalled: "playing" turns it live
     } else {
       unlockForClips();
       requestWakeLock();
