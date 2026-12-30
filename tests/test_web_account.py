@@ -450,6 +450,9 @@ def test_a_little_time_used_or_left_never_reads_as_0():
 
     if not shutil.which("node"):
         pytest.skip("needs node to run the page's script")
+    from app.hear.api import trial_text
+
+    trials = [trial_text({"days_left": 14, "hours_left": h}) for h in (0.05, 0.0, 0.1, 10, 20)]   # 3 minutes, seconds, …
     web_dir = Path(__file__).resolve().parent.parent / "web/account"
     page = (web_dir / "account.js").read_text(encoding="utf-8")
     overview = page[page.index("function renderOverview"):page.index("function typeText")]
@@ -463,13 +466,20 @@ def test_a_little_time_used_or_left_never_reads_as_0():
         return [$("ov-free").textContent, $("ov-paid").textContent,
                 [...$("meetings").tBodies[0].innerHTML.matchAll(/<td>([^<]*)<\\/td><\\/tr>/g)].map((x) => x[1])];
       };
+      const trial = (text) => {
+        bill = { billing: "credits", balance: { free_left_min: 60, balance_min: 0 }, free_trial: { text } };
+        renderOverview({});
+        return $("ov-message").textContent;
+      };
       console.log(JSON.stringify([show(1.5, 1.67, [1, 2, 0.17, 0, 90]), show(0, -3, []), show(0.1, 660, []),
-                                  [5, 10, 0.5, 11].map(HC.hours)]));"""
+                                  [5, 10, 0.5, 11].map(HC.hours), TRIALS.map(trial)]));""".replace("TRIALS", json.dumps(trials))
     script = "var bill, typeText = () => '', document = { querySelector: () => ({}) };" + script
     r = subprocess.run(["node", "-"], input=script, capture_output=True, text=True, encoding="utf-8")
     assert r.returncode == 0, r.stderr
     assert json.loads(r.stdout) == [["0.03", "0.03", ["0.02", "0.03", "&lt;0.01", "0", "1.5"]], ["0", "0", []],
-                                    ["<0.01", "11", []], ["5", "10", "0.5", "11"]]
+                                    ["<0.01", "11", []], ["5", "10", "0.5", "11"],
+                                    [f"Free trial: 14 days and {left} left" for left in
+                                     ("less than 0.1 hours", "less than 0.1 hours", "0.1 hours", "10 hours", "20 hours")]]
 
 
 def test_church_choices_match_the_mac_app():

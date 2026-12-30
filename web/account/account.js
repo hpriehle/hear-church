@@ -77,7 +77,8 @@ function renderOverview(usage) {
     $("ov-free-stat").hidden = !!bill.free_trial;   // the monthly free hour starts after the trial
     $("ov-free").textContent = HC.hoursOf(bill.balance.free_left_min);
     $("ov-paid").textContent = HC.hoursOf(Math.max(0, bill.balance.balance_min));
-    $("ov-message").textContent = bill.free_trial ? bill.free_trial.text   // a new congregation's free trial
+    $("ov-message").textContent = bill.free_trial   // a new congregation's free trial; the hub rounds its hours down to a tenth
+      ? bill.free_trial.text.replace(" 0 hours left", " less than 0.1 hours left")
       : bill.out_of_credit ? bill.message : "Every month starts with a free language-hour.";
   }
   const rows = (usage.meetings || []).slice(0, 5);
