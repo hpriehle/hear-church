@@ -235,7 +235,7 @@ async def engine(port, token, languages=("fr", "es")):
     return ws
 
 
-async def recv(ws, kind=None, timeout=3):
+async def recv(ws, kind=None, timeout=30):   # a slow disk (Windows CI) can hold the answer for seconds
     while True:
         m = json.loads(await asyncio.wait_for(ws.recv(), timeout))
         if kind is None or m.get("type") == kind:
