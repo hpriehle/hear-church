@@ -30,6 +30,8 @@ if TYPE_CHECKING:  # pragma: no cover
 
 log = logging.getLogger("channel")
 
+MAX_LOAD_WAIT_S = 60.0   # the most that waiting for a voice to load can add to backlog.drop_above_s
+
 
 class Channel:
     def __init__(self, pipeline: "Pipeline", lang: Language, translator: Translator, tts: TtsRunner,
@@ -49,6 +51,7 @@ class Channel:
         self.caption_no = 0
         self.avg_clip_s = 4.0
         self.avg_tts_s = 0.5
+        self.load_wait_s = 0.0   # how long lines waited for the voice to load; 0 again once caught up
         self.behind_s: float | None = None   # the last caption's delay behind the speaker (shown on the Mac's transcript)
         self.recording = None
         self._last_stage_log: dict[str, float] = {}
@@ -215,7 +218,9 @@ class Channel:
         # already too far behind the speaker (its caption has been shown).
         age = time.monotonic() - (res.t_ref_end or rec.t_speech_end)
         projected = age + self.avg_tts_s + self.mixer.backlog_s   # when this would start playing
-        if projected > self.backlog.drop_above_s:
+        if projected <= self.backlog.drop_to_s:
+            self.load_wait_s = 0.0
+        if projected > self.backlog.drop_above_s + self.load_wait_s:
             res.status, res.note = "dropped", f"audio skipped (would start {projected:.0f}s behind)"
             self.p.lang_done(rec)
             return
@@ -225,6 +230,7 @@ class Channel:
             self.p.lang_done(rec)
             return
         speed = self.backlog.speed_for(self.total_backlog())
+        t0, ms, loading = time.monotonic(), 0.0, self.tts.engine is None
         try:
             pcm, ms = await self.tts.synth(speechify(self.code, spoken), speed)
         except Exception as e:
@@ -232,12 +238,15 @@ class Channel:
             res.status, res.note = "failed", (res.note + f" tts: {e}").strip()
             self.p.lang_done(rec)
             return
+        finally:
+            if loading:   # what synth() took beyond speaking
+                self.load_wait_s = min(MAX_LOAD_WAIT_S, self.load_wait_s + time.monotonic() - t0 - ms / 1000)
         res.tts_ms = round(ms, 1)
         self.avg_tts_s = 0.7 * self.avg_tts_s + 0.3 * ms / 1000
         res.speed = speed
         res.t_audio_ready = time.monotonic()
-        clip = Clip(rec.seq, pcm, {"t_ref": res.t_ref_end or rec.t_speech_end})
-        dropped = self.mixer.enqueue(clip, self.backlog.drop_above_s, self.backlog.drop_to_s)
+        clip = Clip(rec.seq, pcm, {"t_ref": (res.t_ref_end or rec.t_speech_end) + self.load_wait_s})
+        dropped = self.mixer.enqueue(clip, self.backlog.drop_above_s + self.load_wait_s, self.backlog.drop_to_s)
         res.clip_s = round(clip.duration(sr), 2)
         self.avg_clip_s = 0.8 * self.avg_clip_s + 0.2 * res.clip_s
         res.backlog_at_enqueue = round(self.mixer.backlog_s, 2)

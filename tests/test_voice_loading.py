@@ -12,8 +12,11 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from app import main
-from app.config import ROOT, TtsCfg
+from app import channel, main
+from app.broadcast.mixer import Mixer
+from app.channel import Channel
+from app.config import ROOT, BacklogCfg, Settings, TtsCfg
+from app.metrics import ChunkRecord, LangResult
 from app.tts import engines
 from app.tts.engines import TtsRunner
 
@@ -91,6 +94,51 @@ async def test_loads_at_the_same_time_make_one_engine(monkeypatch):
     tts = TtsRunner(CFG, 22050, lazy=True)
     await asyncio.gather(tts.load(), tts.load())
     assert len(calls) == 1 and tts.ready.is_set()
+
+
+async def _meeting_while_loading(monkeypatch, load_s: float):
+    """Five lines said just before the voice starts to load, with a 1 s limit on being behind."""
+    monkeypatch.setattr(channel, "encode_clip", lambda *a: b"")
+    make_tts(monkeypatch, lambda: time.sleep(load_s) or voice())
+    settings = Settings(backlog=BacklogCfg(drop_above_s=1, speedup_full_s=0.8))
+    p = SimpleNamespace(settings=settings, records={}, lang_done=lambda r: None, publish_rec=lambda r: None)
+    ch = Channel(p, SimpleNamespace(code="uk"), None, TtsRunner(CFG, 16000, lazy=True), Mixer(16000), None,
+                 SimpleNamespace(publish=lambda *a, **k: None))
+    ch.avg_tts_s = 0.0
+    ch.mixer.gap = np.zeros(0, np.int16)
+
+    def say():
+        now = time.monotonic()
+        rec = ChunkRecord(seq=1, audio_start_s=0, audio_dur_s=1, voiced_s=1, cut_reason="x", t_speech_start=now,
+                          t_speech_end=now, t_cut=now, en="Amen.")
+        rec.out = {"uk": LangResult(text="Амінь.")}
+        return rec
+    recs = [say() for _ in range(5)]
+    load = asyncio.create_task(ch.tts.load())
+    for rec in recs:
+        await ch._tts_one(rec)
+    await load
+    return ch, recs, say
+
+
+async def test_lines_held_while_the_voice_loads_are_not_too_late(monkeypatch):
+    ch, recs, say = await _meeting_while_loading(monkeypatch, 2.0)
+    assert [r.out["uk"].status for r in recs] == ["pending"] * 5 and len(ch.mixer.queue) == 5
+    assert all(time.monotonic() - c.meta["t_ref"] < 1 for c in ch.mixer.queue)   # nor for the mixer
+    ch.mixer.clear()                       # caught up: the normal limit is back
+    await ch._tts_one(say())
+    assert ch.load_wait_s == 0
+    late = say()
+    late.t_speech_end -= 2
+    await ch._tts_one(late)
+    assert late.out["uk"].status == "dropped"
+
+
+async def test_the_wait_for_a_voice_counts_only_up_to_a_limit(monkeypatch):
+    monkeypatch.setattr(channel, "MAX_LOAD_WAIT_S", 0.2)
+    ch, recs, _ = await _meeting_while_loading(monkeypatch, 2.0)
+    assert ch.load_wait_s == 0.2
+    assert [r.out["uk"].status for r in recs[1:]] == ["dropped"] * 4
 
 
 def _import_race(tmp_path, package: str):
