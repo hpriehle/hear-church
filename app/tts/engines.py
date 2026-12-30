@@ -429,6 +429,7 @@ class TtsRunner:
         self.engine = None
         self.error = ""
         self.ready = asyncio.Event()   # no load is running: there is an engine, or the last load failed
+        self.ready_at = 0.0            # when load() last got the voice (monotonic)
         self._load_lock = asyncio.Lock()
         self._fails = 0
         self._retry_at = 0.0
@@ -441,6 +442,8 @@ class TtsRunner:
             if self.engine is None:
                 self.ready.clear()   # lines wait for this load instead of failing with the last one's error
                 await asyncio.to_thread(self.reload, self.cfg)
+                if self.engine:
+                    self.ready_at = time.monotonic()
                 self._fails = 0 if self.engine else self._fails + 1
                 self._retry_at = time.monotonic() + min(30, 5 * (self._fails - 1))
             self.ready.set()  # on the event loop, not from the worker thread

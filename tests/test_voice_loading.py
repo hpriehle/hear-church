@@ -39,8 +39,8 @@ def make_tts(monkeypatch, *results):
     return calls
 
 
-def voice():
-    return SimpleNamespace(name="fake", voice="v", synth=lambda text, speed: PCM)
+def voice(synth_s=0.0, pcm=PCM):
+    return SimpleNamespace(name="fake", voice="v", synth=lambda text, speed: time.sleep(synth_s) or pcm)
 
 
 async def test_lines_wait_for_a_voice_that_was_just_downloaded(monkeypatch):
@@ -96,10 +96,10 @@ async def test_loads_at_the_same_time_make_one_engine(monkeypatch):
     assert len(calls) == 1 and tts.ready.is_set()
 
 
-async def _meeting_while_loading(monkeypatch, load_s: float):
-    """Five lines said just before the voice starts to load, with a 1 s limit on being behind."""
+async def _meeting_while_loading(monkeypatch, load_s: float, **voice_kw):
+    """Six lines said just before the voice starts to load, with a 1 s limit on being behind."""
     monkeypatch.setattr(channel, "encode_clip", lambda *a: b"")
-    make_tts(monkeypatch, lambda: time.sleep(load_s) or voice())
+    make_tts(monkeypatch, lambda: time.sleep(load_s) or voice(**voice_kw))
     settings = Settings(backlog=BacklogCfg(drop_above_s=1, speedup_full_s=0.8))
     p = SimpleNamespace(settings=settings, records={}, lang_done=lambda r: None, publish_rec=lambda r: None)
     ch = Channel(p, SimpleNamespace(code="uk"), None, TtsRunner(CFG, 16000, lazy=True), Mixer(16000), None,
@@ -113,7 +113,7 @@ async def _meeting_while_loading(monkeypatch, load_s: float):
                           t_speech_end=now, t_cut=now, en="Amen.")
         rec.out = {"uk": LangResult(text="Амінь.")}
         return rec
-    recs = [say() for _ in range(5)]
+    recs = [say() for _ in range(6)]
     load = asyncio.create_task(ch.tts.load())
     for rec in recs:
         await ch._tts_one(rec)
@@ -123,22 +123,50 @@ async def _meeting_while_loading(monkeypatch, load_s: float):
 
 async def test_lines_held_while_the_voice_loads_are_not_too_late(monkeypatch):
     ch, recs, say = await _meeting_while_loading(monkeypatch, 2.0)
-    assert [r.out["uk"].status for r in recs] == ["pending"] * 5 and len(ch.mixer.queue) == 5
+    assert [r.out["uk"].status for r in recs] == ["pending"] * 6 and len(ch.mixer.queue) == 6
     assert all(time.monotonic() - c.meta["t_ref"] < 1 for c in ch.mixer.queue)   # nor for the mixer
     ch.mixer.clear()                       # caught up: the normal limit is back
     await ch._tts_one(say())
     assert ch.load_wait_s == 0
-    late = say()
+    ch.tts.ready_at -= 5
+    late = say()                           # said after the voice was ready
     late.t_speech_end -= 2
     await ch._tts_one(late)
     assert late.out["uk"].status == "dropped"
 
 
-async def test_the_wait_for_a_voice_counts_only_up_to_a_limit(monkeypatch):
-    monkeypatch.setattr(channel, "MAX_LOAD_WAIT_S", 0.2)
+async def test_held_lines_are_all_heard_by_a_voice_slower_than_the_limit(monkeypatch):
+    ch, recs, say = await _meeting_while_loading(monkeypatch, 2.0, synth_s=0.5)
+    assert [r.out["uk"].status for r in recs] == ["pending"] * 6 and len(ch.mixer.queue) == 6
+    assert all(time.monotonic() - c.meta["t_ref"] < 1 for c in ch.mixer.queue)
+    late = say()                           # said after the voice was ready: the limit counts again
+    late.t_speech_end = ch.tts.ready_at + 0.01
+    ch.load_wait_s = 0.5
+    await ch._tts_one(late)
+    assert late.out["uk"].status == "dropped" and len(ch.mixer.queue) == 6
+
+
+async def test_a_new_line_does_not_push_out_held_ones(monkeypatch):
+    ch, recs, say = await _meeting_while_loading(monkeypatch, 2.0, pcm=np.full(6400, 8000, np.int16))
+    assert len(ch.mixer.queue) == 6 and 2.3 < ch.mixer.backlog_s < 2.5   # over the normal limit of 1 s
+    await ch._tts_one(say())
+    assert len(ch.mixer.queue) == 7
+    assert not any(r.out["uk"].status == "dropped" for r in recs)
+
+
+async def test_held_lines_have_an_upper_bound(monkeypatch):
+    monkeypatch.setattr(channel, "MAX_HELD_S", 1.5)
     ch, recs, _ = await _meeting_while_loading(monkeypatch, 2.0)
-    assert ch.load_wait_s == 0.2
-    assert [r.out["uk"].status for r in recs[1:]] == ["dropped"] * 4
+    assert [r.out["uk"].status for r in recs[1:]] == ["dropped"] * 5
+
+
+async def test_the_extra_time_after_a_load_runs_out(monkeypatch):
+    """A voice that can't catch up doesn't stay that far behind for good."""
+    ch, _, say = await _meeting_while_loading(monkeypatch, 2.0)
+    rec = say()
+    assert 2 < ch._late_limit(rec) <= 3.1
+    ch.tts.ready_at -= 15
+    assert ch._late_limit(rec) == 1
 
 
 def _import_race(tmp_path, package: str):

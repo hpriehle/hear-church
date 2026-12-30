@@ -30,7 +30,9 @@ if TYPE_CHECKING:  # pragma: no cover
 
 log = logging.getLogger("channel")
 
-MAX_LOAD_WAIT_S = 60.0   # the most that waiting for a voice to load can add to backlog.drop_above_s
+MAX_HELD_S = 240.0        # a line said before its voice was ready is heard, unless it would start later than this
+MAX_LOAD_WAIT_S = 60.0   # the most that waiting for the voice can add to backlog.drop_above_s for the lines after
+LOAD_WAIT_FADE = 0.2     # that addition shrinks by this much per second: slower than speech at max_speed catches up
 
 
 class Channel:
@@ -78,6 +80,13 @@ class Channel:
     # ------------------------------------------------------------ state
     def total_backlog(self) -> float:
         return self.mixer.backlog_s + (self.mt_q.qsize() + self.tts_q.qsize()) * self.avg_clip_s
+
+    def _late_limit(self, rec: ChunkRecord) -> float:
+        """How far behind the speaker this line may start before its sound is skipped."""
+        limit = self.backlog.drop_above_s
+        if self.tts.engine is None or rec.t_speech_end < self.tts.ready_at:
+            return max(limit, MAX_HELD_S)
+        return limit + max(0.0, self.load_wait_s - LOAD_WAIT_FADE * (time.monotonic() - self.tts.ready_at))
 
     @property
     def idle(self) -> bool:
@@ -220,7 +229,7 @@ class Channel:
         projected = age + self.avg_tts_s + self.mixer.backlog_s   # when this would start playing
         if projected <= self.backlog.drop_to_s:
             self.load_wait_s = 0.0
-        if projected > self.backlog.drop_above_s + self.load_wait_s:
+        if projected > self._late_limit(rec):
             res.status, res.note = "dropped", f"audio skipped (would start {projected:.0f}s behind)"
             self.p.lang_done(rec)
             return
@@ -245,8 +254,12 @@ class Channel:
         self.avg_tts_s = 0.7 * self.avg_tts_s + 0.3 * ms / 1000
         res.speed = speed
         res.t_audio_ready = time.monotonic()
-        clip = Clip(rec.seq, pcm, {"t_ref": (res.t_ref_end or rec.t_speech_end) + self.load_wait_s})
-        dropped = self.mixer.enqueue(clip, self.backlog.drop_above_s + self.load_wait_s, self.backlog.drop_to_s)
+        limit = self._late_limit(rec)
+        clip = Clip(rec.seq, pcm, {"t_ref": (res.t_ref_end or rec.t_speech_end) + limit - self.backlog.drop_above_s,
+                                   "limit": limit})
+        # A newer line never pushes out one that was allowed to be later.
+        limit = max(c.meta.get("limit", 0.0) for c in [clip, *self.mixer.queue])
+        dropped = self.mixer.enqueue(clip, limit, self.backlog.drop_to_s)
         res.clip_s = round(clip.duration(sr), 2)
         self.avg_clip_s = 0.8 * self.avg_clip_s + 0.2 * res.clip_s
         res.backlog_at_enqueue = round(self.mixer.backlog_s, 2)
