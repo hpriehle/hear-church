@@ -101,7 +101,8 @@ async def _meeting_while_loading(monkeypatch, load_s: float, **voice_kw):
     monkeypatch.setattr(channel, "encode_clip", lambda *a: b"")
     make_tts(monkeypatch, lambda: time.sleep(load_s) or voice(**voice_kw))
     settings = Settings(backlog=BacklogCfg(drop_above_s=1, speedup_full_s=0.8))
-    p = SimpleNamespace(settings=settings, records={}, lang_done=lambda r: None, publish_rec=lambda r: None)
+    p = SimpleNamespace(settings=settings, records={}, lang_done=lambda r: None, publish_rec=lambda r: None,
+                        stt_held=lambda r: False)
     ch = Channel(p, SimpleNamespace(code="uk"), None, TtsRunner(CFG, 16000, lazy=True), Mixer(16000), None,
                  SimpleNamespace(publish=lambda *a, **k: None))
     ch.avg_tts_s = 0.0

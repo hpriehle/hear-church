@@ -22,7 +22,7 @@ from .profanity import censor
 from .scripture import SOURCES, Library, RefDetector, ScriptureFeed, bible_for, install
 from .audio_in import CaptureWorker, FileSource, MicSource, Source
 from .backlog import BacklogPolicy
-from .channel import Channel
+from .channel import MAX_HELD_S, Channel
 from .chunker import Chunk, Chunker, SileroVad
 from .config import HOME, LOG_DIR, Settings, tts_for
 from .metrics import ChunkRecord, LangResult, MetricsLog, live_stats
@@ -54,7 +54,7 @@ class Pipeline:
         self.records: dict[int, ChunkRecord] = {}
         self.stt_exec = ThreadPoolExecutor(max_workers=1, thread_name_prefix="stt")
         self.stt_ready = asyncio.Event()
-        self._stt_ready_at = 0.0        # monotonic: when speech recognition finished loading (queue waits start there)
+        self._stt_ready_at = 0.0        # monotonic: when speech recognition finished loading (see stt_held)
         self.stt_loading = False
         self.loop: asyncio.AbstractEventLoop | None = None
 
@@ -488,8 +488,8 @@ class Pipeline:
                     self._finalize(rec)
                     continue
                 note_wait = getattr(self.stt, "note_wait", None)
-                if note_wait:   # the time it queued behind earlier speech (not the model loading at the start)
-                    note_wait(time.monotonic() - max(chunk.t_cut, self._stt_ready_at))
+                if note_wait:   # the time it queued behind earlier speech (not because the model was loading)
+                    note_wait(0.0 if self.stt_held(chunk) else time.monotonic() - chunk.t_cut)
                 res = await self.loop.run_in_executor(self.stt_exec, self._recognise, chunk.audio, self.source)
             except Exception as e:
                 log.exception("stt failed")
@@ -544,14 +544,22 @@ class Pipeline:
             for ch in chans.values():
                 ch.mt_q.put_nowait(rec)
 
+    def stt_held(self, line: Chunk | ChunkRecord) -> bool:
+        """Begun while CPU speech recognition was still loading: late because of that, not because it is slow."""
+        return self.stt.engine == "faster-whisper" and line.t_speech_start < self._stt_ready_at
+
     def _behind(self, chunk: Chunk, rec: ChunkRecord) -> bool:
         """CPU speech recognition slower than the speaker: skip this chunk (marked on `rec`) when it
         was said long ago and newer speech is waiting, so captions catch up instead of drifting a minute behind.
-        Apple Silicon (mlx) is many times faster than real time and never skips."""
+        Apple Silicon (mlx) is many times faster than real time and never skips. A line begun while recognition was
+        loading is only skipped once it is too old to be voiced (MAX_HELD_S)."""
         if self.stt.engine != "faster-whisper":
             return False
         behind = time.monotonic() - chunk.t_speech_end
-        if not BacklogPolicy.stt_skip(behind, not self.chunk_q.empty(), self.settings.backlog.stt_behind_s):
+        limit = self.settings.backlog.stt_behind_s
+        if limit > 0 and self.stt_held(chunk):
+            limit = max(limit, MAX_HELD_S)
+        if not BacklogPolicy.stt_skip(behind, not self.chunk_q.empty(), limit):
             return False
         rec.status, rec.note = "skipped", f"behind: said {behind:.0f}s ago, skipped to newer speech"
         self.stt_skipped += 1
