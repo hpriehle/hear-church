@@ -159,6 +159,10 @@ RTF_MIN_AUDIO_S = 2.0    # shorter chunks say little about speed
 # instead of repeating the slow first minute. The larger model gets one more try after this long, or in a new
 # version of the app.
 REMEMBER_S = 30 * 86400
+# A computer that was only busy when it stepped down shows it on the smaller model: under this much work per second of
+# speech over a full window, the step-down is no longer remembered. The meeting stays on the smaller model. The larger
+# one takes 2 to 4 times the work, so at most about 0.6; an Intel Mac too slow for `small` measured 0.32-0.47 on `base`.
+FORGET_RTF = 0.15
 # A line Whisper is unsure of (noise, voices over each other) is tried again at a higher temperature, by default with
 # 5 candidates each time: on a CPU such a line then took 3 to 5 times the work and the lines after it fell 20 s and
 # more behind (docs/intel-lag.md). One candidate per retry there; an NVIDIA GPU keeps faster-whisper's 5.
@@ -214,6 +218,8 @@ class Transcriber:
         self._detect_s = 0.0       # work already done on the chunk about to be recognised: finding its language
         self._next_wait = 0.0      # how long the chunk about to be recognised waited in the queue (note_wait)
         self._step = self._remembered_step()   # sizes stepped down from cfg.faster_whisper_model
+        self._remembered = self._step > 0      # the next launch starts smaller too
+        self._sure = 0             # measured chunks in a row that Whisper was sure of, on this model
         self.stepped_down = ""     # what the operator is told when it happened
         self.events: list[str] = []   # step-downs and background downloads, for the meeting report
         self._fetch_at: dict[str, float] = {}   # smaller models being fetched in the background: when it started
@@ -285,6 +291,11 @@ class Transcriber:
         self.rtf = sum(w for _, w, _ in self._recent) / sum(a for a, _, _ in self._recent)
         waits = sorted(q for _, _, q in self._recent)
         self.wait = waits[len(waits) // 2]
+        self._sure = 0 if self._unsure else self._sure + 1   # a chunk without text can be quick on any computer
+        if self._remembered and self._sure >= RTF_WINDOW and self.rtf < FORGET_RTF:
+            self._remember({})
+            log.info("%s needs only %.2fs of work per second of speech here: the next launch tries the larger model",
+                     self._fw_name, self.rtf)
         slow, behind = self.rtf > STEP_DOWN_RTF, self.wait > STEP_DOWN_WAIT_S
         early = False
         if held and not self._unsure and not _cuda_usable():
@@ -315,13 +326,19 @@ class Transcriber:
         log.warning(self.stepped_down)
         self.events.append(f"model {before} → {after} ({why})")
         if not _cuda_usable():   # remembered for the next launch (_remembered_step)
-            try:
-                save_override("stt", {"stepped": {
-                    "model": after.removesuffix(".en"), "from": before.removesuffix(".en"), "at": time.time(),
-                    "rtf": round(self.rtf, 2), "app": os.environ.get("HEARCHURCH_APP_VERSION", "")}})
-            except OSError as e:
-                log.warning("couldn't remember the step-down: %s", e)
+            self._remember({
+                "model": after.removesuffix(".en"), "from": before.removesuffix(".en"), "at": time.time(),
+                "rtf": round(self.rtf, 2), "app": os.environ.get("HEARCHURCH_APP_VERSION", "")})
         self._recent.clear()   # judge the new model on its own speed (it loads at the next chunk)
+        self._sure = 0
+
+    def _remember(self, stepped: dict) -> None:
+        """Save the step-down the next launch starts with ({}: none)."""
+        self._remembered = bool(stepped)
+        try:
+            save_override("stt", {"stepped": stepped})
+        except OSError as e:
+            log.warning("couldn't save the remembered step-down: %s", e)
 
     @staticmethod
     def _fw_load(name: str, local_only: bool):

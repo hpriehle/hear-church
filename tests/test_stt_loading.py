@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
 import numpy as np
+import pytest
 
 from app import channel, pipeline
 from app.broadcast.mixer import Mixer
@@ -12,7 +13,7 @@ from app.channel import Channel
 from app.config import BacklogCfg, Settings, SttCfg, VadCfg
 from app.metrics import ChunkRecord, LangResult
 from app.pipeline import Pipeline
-from app.stt import HELD_SHORT_S, HELD_STEP_S, SttResult, Transcriber, _encode_once
+from app.stt import HELD_SHORT_S, HELD_STEP_S, RTF_WINDOW, SttResult, Transcriber, _encode_once
 
 LIMIT = 0.3      # stands in for the 12 s of backlog.stt_behind_s
 
@@ -163,6 +164,72 @@ def test_one_slow_held_line_on_a_computer_that_keeps_up_changes_and_saves_nothin
             t.note_wait(0.0)
             t._measure(7.0, 2.8)
         assert t._fw_wanted() == "small" and not t.stepped_down and not t.events and not saved
+
+
+@pytest.fixture
+def launch(monkeypatch):
+    """launch() is the next start of the app on this computer: it reads what the last one saved."""
+    from app import config
+    monkeypatch.setattr("app.stt._CUDA", False)
+
+    def start():
+        stepped = config.load_settings(config.OVERRIDES_PATH.with_name("no-config.toml")).stt.stepped
+        t, _ = _small(monkeypatch)
+        return Transcriber(t.cfg.model_copy(update={"stepped": stepped}))
+    monkeypatch.setattr(Transcriber, "_on_disk", staticmethod(lambda name: True))
+    return start
+
+
+def _busy_start(t):
+    """The early step-down: two slow held lines."""
+    _held(t, 7.0, 9.0)
+    _held(t, 7.0, 9.0)
+    assert t._fw_wanted() == "base"
+
+
+def test_a_computer_only_busy_at_the_start_gets_small_back_at_the_next_launch(launch):
+    t = launch()
+    _busy_start(t)
+    for _ in range(RTF_WINDOW - 1):
+        t._measure(7.0, 0.7)
+    assert launch()._fw_wanted() == "base"   # not shown yet over a full window
+    t._measure(7.0, 0.7)
+    assert launch()._fw_wanted() == "small"
+    for _ in range(20):
+        t._measure(7.0, 0.7)
+    assert t._fw_wanted() == "base"          # never back in the middle of a meeting
+
+
+def test_a_meeting_too_short_to_tell_is_made_up_for_in_the_next(launch):
+    _busy_start(launch())
+    t = launch()
+    assert t._fw_wanted() == "base"
+    for _ in range(RTF_WINDOW):
+        t._measure(7.0, 0.7)
+    assert t._fw_wanted() == "base" and launch()._fw_wanted() == "small"
+
+
+@pytest.mark.parametrize("small, base", [(1.2, 0.32), (1.8, 0.47)])
+def test_the_intel_mac_in_riga_keeps_starting_on_base(launch, small, base):
+    """docs/intel-lag.md: its speed on both models, with the early step-down."""
+    t = launch()
+    _held(t, 7.0, 7.0 * small)
+    _held(t, 7.0, 7.0 * small)
+    assert t._fw_wanted() == "base"
+    for _ in range(4):                       # Sundays
+        for _ in range(300):
+            t._measure(7.0, 7.0 * base)
+        t = launch()
+        assert t._fw_wanted() == "base"
+
+
+def test_quick_lines_without_text_do_not_make_a_computer_look_fast(launch):
+    t = launch()
+    _busy_start(t)
+    for n in range(40):
+        t._unsure = n % 4 == 0               # Whisper found no words
+        t._measure(7.0, 0.7)
+    assert launch()._fw_wanted() == "base"
 
 
 def test_held_lines_a_little_faster_than_speech_do_not_step_down(monkeypatch):

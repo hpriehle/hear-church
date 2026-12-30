@@ -120,7 +120,8 @@ class SttCfg(BaseModel):
     language: str = "en"   # = meeting.speakers[0] (kept in sync; older clients set it to switch the speaker)
     languages: list[str] = []   # = meeting.speakers: Whisper picks each chunk's language among these
     # Written by the engine, not a setting: the smaller model a CPU too slow for faster_whisper_model stepped down
-    # to, {"model", "from", "at", "rtf", "app"}. The next launch starts on it (stt.Transcriber._remembered_step).
+    # to, {"model", "from", "at", "rtf", "app"}; {} once it proved fast after all. The next launch starts on it
+    # (stt.Transcriber._remembered_step).
     stepped: dict = {}
 
 
