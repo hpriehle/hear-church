@@ -12,7 +12,7 @@ from app.channel import Channel
 from app.config import BacklogCfg, Settings, SttCfg, VadCfg
 from app.metrics import ChunkRecord, LangResult
 from app.pipeline import Pipeline
-from app.stt import HELD_STEP_S, SttResult, Transcriber, _encode_once
+from app.stt import HELD_SHORT_S, HELD_STEP_S, SttResult, Transcriber, _encode_once
 
 LIMIT = 0.3      # stands in for the 12 s of backlog.stt_behind_s
 
@@ -123,49 +123,84 @@ def _small(monkeypatch, on_disk=True):
     return t, fetched
 
 
-def test_one_held_line_that_takes_longer_than_a_full_line_steps_down(monkeypatch):
-    assert HELD_STEP_S == VadCfg().target_max_s
+def _held(t, audio_s, work_s, unsure=False):
+    t.note_wait(0.0, held=True)
+    t._unsure = unsure
+    t._measure(audio_s, work_s)
+
+
+def test_two_slow_held_lines_step_down(monkeypatch):
+    from app.stt import STEP_DOWN_RTF
+    assert HELD_STEP_S == STEP_DOWN_RTF * VadCfg().target_max_s
     t, _ = _small(monkeypatch)
-    t.note_wait(0.0, held=True)
-    t._measure(3.0, HELD_STEP_S - 1)         # slow for a short line, but a long one may still keep up: not yet
+    _held(t, 2.8, 6.4)                       # what a 2-core run measured (docs/intel-lag.md)
     assert t._fw_wanted() == "small"
-    t.note_wait(0.0, held=True)
-    t._measure(7.0, HELD_STEP_S + 1)
+    _held(t, 7.4, 8.6)
     assert t._fw_wanted() == "base" and "too slow" in t.stepped_down
 
 
-def test_a_slow_line_that_was_not_held_is_judged_as_before(monkeypatch):
-    t, _ = _small(monkeypatch)
-    t.note_wait(0.0, held=True)
-    t._measure(7.0, 3.0)
-    t._measure(7.0, HELD_STEP_S + 1)
-    assert t._fw_wanted() == "small" and not t.stepped_down
+def test_a_slow_warm_up_counts_as_the_first_slow_line(monkeypatch):
+    for warm_up_s, model in ((HELD_SHORT_S + 1, "base"), (HELD_SHORT_S - 1, "small")):
+        t, _ = _small(monkeypatch)
+        clock = [0.0]
+        monkeypatch.setattr("app.stt.time.monotonic", lambda: clock[0])
+        monkeypatch.setattr(t, "_fw_load", lambda name, local_only: object())
+        monkeypatch.setattr(t, "_transcribe_raw", lambda *a: clock.__setitem__(0, clock[0] + warm_up_s))
+        t.load()
+        assert t._fw_wanted() == "small"
+        _held(t, 7.0, 9.0)
+        assert t._fw_wanted() == model
 
 
-def test_a_held_line_whisper_was_unsure_of_says_nothing_about_the_computer(monkeypatch):
-    """Noise is tried again at higher temperatures: slow on any CPU, and a step-down is remembered for 30 days."""
+def test_one_slow_held_line_on_a_computer_that_keeps_up_changes_and_saves_nothing(monkeypatch):
+    saved = []
+    monkeypatch.setattr("app.stt.save_override", lambda *a: saved.append(a))
+    for slow_at in range(3):                 # whichever of the held lines it is
+        t, _ = _small(monkeypatch)
+        for n in range(3):
+            _held(t, 7.0, 8.5 if n == slow_at else 2.8)
+        for _ in range(12):
+            t.note_wait(0.0)
+            t._measure(7.0, 2.8)
+        assert t._fw_wanted() == "small" and not t.stepped_down and not t.events and not saved
+
+
+def test_held_lines_a_little_faster_than_speech_do_not_step_down(monkeypatch):
     t, _ = _small(monkeypatch)
-    t.note_wait(0.0, held=True)
-    t._unsure = True
-    t._measure(7.0, HELD_STEP_S + 1)
+    for _ in range(5):
+        _held(t, 9.0, HELD_STEP_S + 0.5)     # 0.77 s of work per second: under the ordinary limit too
     assert t._fw_wanted() == "small"
 
 
-def test_a_slow_held_line_on_an_nvidia_gpu_is_judged_as_before(monkeypatch):
+def test_slow_lines_that_were_not_held_are_judged_as_before(monkeypatch):
+    t, _ = _small(monkeypatch)
+    for _ in range(5):
+        t._measure(7.0, 9.0)
+    assert t._fw_wanted() == "small" and not t.stepped_down
+
+
+def test_held_lines_whisper_was_unsure_of_say_nothing_about_the_computer(monkeypatch):
+    """Noise is tried again at higher temperatures: slow on any CPU, and a step-down is remembered for 30 days."""
+    t, _ = _small(monkeypatch)
+    for _ in range(3):
+        _held(t, 7.0, 9.0, unsure=True)
+    assert t._fw_wanted() == "small"
+
+
+def test_slow_held_lines_on_an_nvidia_gpu_are_judged_as_before(monkeypatch):
     monkeypatch.setattr("app.stt._cuda_usable", lambda: True)
     t, _ = _small(monkeypatch)
-    t.note_wait(0.0, held=True)
-    t._measure(7.0, HELD_STEP_S + 1)
+    for _ in range(3):
+        _held(t, 7.0, 9.0)
     assert t._fw_wanted() == "small"
 
 
 def test_held_lines_never_start_a_download(monkeypatch):
     t, fetched = _small(monkeypatch, on_disk=False)
     for _ in range(5):
-        t.note_wait(0.0, held=True)
-        t._measure(7.0, HELD_STEP_S + 1)
+        _held(t, 7.0, 9.0)
     assert t._fw_wanted() == "small" and fetched == []
-    t._measure(7.0, HELD_STEP_S + 1)         # six lines: the ordinary rule, which fetches it as before
+    t._measure(7.0, 9.0)                     # six lines: the ordinary rule, which fetches it as before
     assert fetched == ["base"]
 
 

@@ -148,8 +148,12 @@ STEP_DOWN_RTF = 0.8
 STEP_DOWN_WAIT_S = 4.0
 RTF_WINDOW = 8           # judged on the last this many chunks (one slow chunk alone never steps down)
 RTF_MIN_CHUNKS = 6       # chunks measured on a model before it can be judged too slow
-HELD_STEP_S = 8.0        # ... but one line held while the model loaded is enough when it took more work than a full
-                         # line is long (vad.target_max_s): with lines waiting, each slow one costs a later one
+# Lines held while the model loaded are judged sooner, each slow one costs a later line: a held line that took longer
+# than it is long, and than HELD_STEP_S (STEP_DOWN_RTF of a full line, vad.target_max_s), is enough when the one before
+# it was slow too. One alone may be a passing load on a fast computer. Before the first line comes the warm-up at load;
+# it and a short line take about 0.8 of a full line's work, so for the one before HELD_SHORT_S counts as slow.
+HELD_STEP_S = 6.4
+HELD_SHORT_S = 5.0
 RTF_MIN_AUDIO_S = 2.0    # shorter chunks say little about speed
 # A step-down is remembered (SttCfg.stepped, in the overrides file), so the next launch starts on the smaller model
 # instead of repeating the slow first minute. The larger model gets one more try after this long, or in a new
@@ -206,6 +210,7 @@ class Transcriber:
         self._held = False         # that chunk was held while the model loaded (note_wait)
         self._recent: deque[tuple[float, float, float]] = deque(maxlen=RTF_WINDOW)   # (speech s, work s, waited s)
         self._unsure = False       # the last chunk was tried again or gave no text: slow for its sound, not the computer
+        self._held_slow = False    # the held chunk before (or the warm-up) was slow (HELD_SHORT_S)
         self._detect_s = 0.0       # work already done on the chunk about to be recognised: finding its language
         self._next_wait = 0.0      # how long the chunk about to be recognised waited in the queue (note_wait)
         self._step = self._remembered_step()   # sizes stepped down from cfg.faster_whisper_model
@@ -226,7 +231,9 @@ class Transcriber:
         elif self.engine == "faster-whisper":
             self._fw_name = self._fw_wanted()
             self._fw_model = self._fw_load(self._fw_name, local_only=False)
+            t1 = time.monotonic()
             self._transcribe_raw(np.zeros(16000, dtype=np.float32), None)
+            self._held_slow = time.monotonic() - t1 > HELD_SHORT_S
         else:
             raise ValueError(f"unknown stt engine {self.engine!r}")
         self.load_s = time.monotonic() - t0
@@ -279,7 +286,10 @@ class Transcriber:
         waits = sorted(q for _, _, q in self._recent)
         self.wait = waits[len(waits) // 2]
         slow, behind = self.rtf > STEP_DOWN_RTF, self.wait > STEP_DOWN_WAIT_S
-        early = held and not self._unsure and work_s > HELD_STEP_S and not _cuda_usable()
+        early = False
+        if held and not self._unsure and not _cuda_usable():
+            early = self._held_slow and work_s > max(HELD_STEP_S, audio_s)
+            self._held_slow = work_s > max(HELD_SHORT_S, audio_s)
         slow = slow or early
         if not early and (len(self._recent) < RTF_MIN_CHUNKS or not (slow or behind)):
             return

@@ -273,9 +273,19 @@ Two changes, both only where recognition runs on the CPU:
 
 - **The encoder runs once per line** (`_encode_once`, `app/stt.py`), at any time in a meeting. Same words out. Alone on
   2 cores: `small` 13 to 17 s per 9 s line before, 9 s after; `base` 7 s before, 3.5 s after.
-- **One held line that takes more than 8 s of work steps down at once** (`HELD_STEP_S`; a full line is 8 s), instead of
-  after six lines. Not when Whisper was unsure of the line (retries are slow on any CPU), only to a model already on
-  disk, and never by starting a download. Lines that were not held are judged as before.
+- **Two slow measurements in a row step down at once,** instead of six lines. A held line is slow when it took longer
+  than it is long and over 6.4 s (`HELD_STEP_S`, the ordinary limit for a full line). The one before it counts from 5 s
+  (`HELD_SHORT_S`), and the warm-up when the model loads counts as the one before the first line: it takes about as
+  long as a short line (5.6 to 10.1 s where lines took 6 to 14 s). Not when Whisper was unsure of the line (retries are
+  slow on any CPU), only to a model already on disk, and never by starting a download. Lines that were not held are
+  judged as before.
+
+The table's "After" is from the first version of this rule, where one line over 8 s was enough. That could move a fast
+computer to `base` for 30 days because of one slow line during start-up, so it now takes two. Old and new rule side by
+side (two meetings at once, same load) stepped down at the same line both times: longest block 61 and 61 s at load 15,
+9 and 9 s at load 10; latest line 93 and 100 s, 47 and 48 s. One meeting on 2 cores with the new rule: nothing skipped
+and the latest line 37 s late at load 7; 26 s and 70 s when the box was busy during the start (load up to 18, the model
+took 40 s to load).
 
 English into French and Spanish, 150 s (18 lines), real voices and translator, two runs each ("a / b"). Latest line =
 its voice starts, the later language:
@@ -304,8 +314,11 @@ Both changes are needed. In the slower setups even `base` took about as long as 
 up with: three or four lines are skipped after the held ones, and a line is 60 s late or more. Skipping some of the
 held lines instead (not tried) would lose as much speech, only earlier.
 
-A computer that keeps up is unchanged (`tiny`, 20 s of extra load, 50 s of speech, box load 14.1 and 14.5): all 7
-lines heard before and after, none skipped, no step-down.
+**A computer that keeps up:** all 7 lines heard before and after, none skipped, no step-down (`tiny`, 20 s of extra
+load, 50 s of speech, box load 14.1 and 14.5). One slow held line, with quick ones around it, changes and saves nothing
+(tested with timings fed in; `small` keeping up was not run in a real meeting). What can still differ from 57073e6: a
+computer so busy at start-up that the warm-up and the first line, or two held lines in a row, are both that slow goes
+to `base` and remembers it, even if it would have kept up later.
 
 This is mostly the first meeting on a new slow computer: the step-down is remembered (above), so the next launch starts
 on `base`. It comes back after 30 days, in a new version of the app, or while `base` is not on disk.
