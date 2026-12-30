@@ -209,18 +209,57 @@ def test_a_meeting_too_short_to_tell_is_made_up_for_in_the_next(launch):
     assert t._fw_wanted() == "base" and launch()._fw_wanted() == "small"
 
 
-@pytest.mark.parametrize("small, base", [(1.2, 0.32), (1.8, 0.47)])
-def test_the_intel_mac_in_riga_keeps_starting_on_base(launch, small, base):
-    """docs/intel-lag.md: its speed on both models, with the early step-down."""
+def _meeting_at(t, work_per_s, lines=300):
+    for _ in range(lines):
+        t._measure(7.0, 7.0 * work_per_s)
+
+
+@pytest.mark.parametrize("base", [0.18, 0.31])
+def test_a_busy_start_costs_a_computer_that_just_keeps_up_one_more_launch_on_base(launch, base):
+    """`base` alone can't tell it from one that is too slow (0.32): the larger model has to be tried."""
+    _busy_start(launch())
+    t = launch()                             # opened, no meeting: decides nothing
+    _meeting_at(t, base, RTF_WINDOW - 1)
     t = launch()
-    _held(t, 7.0, 7.0 * small)
-    _held(t, 7.0, 7.0 * small)
     assert t._fw_wanted() == "base"
-    for _ in range(4):                       # Sundays
-        for _ in range(300):
-            t._measure(7.0, 7.0 * base)
+    _meeting_at(t, base)
+    assert t._fw_wanted() == "base"          # never back in the middle of a meeting
+    for _ in range(3):
+        t = launch()
+        assert t._fw_wanted() == "small"
+        _meeting_at(t, 0.73)
+        assert t._fw_wanted() == "small"
+
+
+@pytest.mark.parametrize("small, base", [(1.2, 0.32), (1.8, 0.47)])
+def test_the_intel_mac_in_riga_keeps_starting_on_base(launch, monkeypatch, small, base):
+    """docs/intel-lag.md: its speed on both models, with the early step-down, a meeting every Sunday."""
+    now, started = [time.time()], []
+    monkeypatch.setattr("app.stt.time.time", lambda: now[0])
+    for _ in range(12):
+        t = launch()
+        started.append(t._fw_wanted())
+        if started[-1] == "small":
+            _held(t, 7.0, 7.0 * small)
+            _held(t, 7.0, 7.0 * small)
+        assert t._fw_wanted() == "base"
+        _meeting_at(t, base)
+        now[0] += 7 * 86400
+    # small again on the third Sunday, once; then after 30 days, where one step-down is enough
+    assert [n for n, m in enumerate(started) if m == "small"] == [0, 2, 7]
+
+
+def test_an_early_step_down_that_a_full_window_backs_is_remembered_at_once(launch):
+    t = launch()
+    for _ in range(5):
+        t._measure(7.0, 9.0)
+    t._held_slow = True
+    _held(t, 7.0, 9.0)
+    assert t._fw_wanted() == "base"
+    for _ in range(3):
         t = launch()
         assert t._fw_wanted() == "base"
+        _meeting_at(t, 0.4)
 
 
 def test_quick_lines_without_text_do_not_make_a_computer_look_fast(launch):

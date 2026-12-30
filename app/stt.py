@@ -159,6 +159,10 @@ RTF_MIN_AUDIO_S = 2.0    # shorter chunks say little about speed
 # instead of repeating the slow first minute. The larger model gets one more try after this long, or in a new
 # version of the app.
 REMEMBER_S = 30 * 86400
+# An early step-down (two slow held lines) may only be a busy start: it is remembered through the next launch that
+# runs a meeting (RTF_WINDOW chunks), and the launch after that tries the larger model. Another step-down within this
+# long after the last is remembered for REMEMBER_S, early or not: also the first one after such a memory ran out.
+AGAIN_S = 2 * REMEMBER_S
 # A computer that was only busy when it stepped down shows it on the smaller model: under this much work per second of
 # speech over a full window, the step-down is no longer remembered. The meeting stays on the smaller model. The larger
 # one takes 2 to 4 times the work, so at most about 0.6; an Intel Mac too slow for `small` measured 0.32-0.47 on `base`.
@@ -293,9 +297,12 @@ class Transcriber:
         self.wait = waits[len(waits) // 2]
         self._sure = 0 if self._unsure else self._sure + 1   # a chunk without text can be quick on any computer
         if self._remembered and self._sure >= RTF_WINDOW and self.rtf < FORGET_RTF:
-            self._remember({})
+            self._remember({})   # and no first step-down to count from
             log.info("%s needs only %.2fs of work per second of speech here: the next launch tries the larger model",
                      self._fw_name, self.rtf)
+        elif self._remembered and self.cfg.stepped.get("early") and len(self._recent) == RTF_WINDOW:
+            self._remember({"at": self.cfg.stepped["at"]})
+            log.info("the step-down last time came early: the next launch tries the larger model again")
         slow, behind = self.rtf > STEP_DOWN_RTF, self.wait > STEP_DOWN_WAIT_S
         early = False
         if held and not self._unsure and not _cuda_usable():
@@ -326,15 +333,17 @@ class Transcriber:
         log.warning(self.stepped_down)
         self.events.append(f"model {before} → {after} ({why})")
         if not _cuda_usable():   # remembered for the next launch (_remembered_step)
+            first = time.time() - self.cfg.stepped.get("at", 0) > AGAIN_S
             self._remember({
+                "early": early and first and len(self._recent) < RTF_MIN_CHUNKS,
                 "model": after.removesuffix(".en"), "from": before.removesuffix(".en"), "at": time.time(),
                 "rtf": round(self.rtf, 2), "app": os.environ.get("HEARCHURCH_APP_VERSION", "")})
         self._recent.clear()   # judge the new model on its own speed (it loads at the next chunk)
         self._sure = 0
 
     def _remember(self, stepped: dict) -> None:
-        """Save the step-down the next launch starts with ({}: none)."""
-        self._remembered = bool(stepped)
+        """Save the step-down the next launch starts with (without a model: none, "at" is when the last one was)."""
+        self._remembered = "model" in stepped
         try:
             save_override("stt", {"stepped": stepped})
         except OSError as e:

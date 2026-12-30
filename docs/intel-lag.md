@@ -177,19 +177,28 @@ A CPU machine that stepped down saves it (`stt.stepped` in the overrides file: m
 second of speech, app version). The next launch starts on that model. `small` gets another try after 30 days or in
 a new version of the app. Apple Silicon and NVIDIA are untouched (`app/stt.py`, `_remembered_step`).
 
-**A computer that was only busy once** (added Dec 30, 2026) does not stay on `base` for those 30 days. Once 8 measured
-lines in a row on `base`, all with text Whisper was sure of, need under 0.15 s of work per second of speech together
-(`FORGET_RTF`), the step-down is no longer remembered and the next launch starts on `small`. The running meeting stays
-on `base`. If the meeting ends too soon to tell, the next one, which starts on `base`, decides. This holds for every
-step-down, early or not.
+**A computer that was only busy once** (added Dec 30, 2026). The early step-down (two slow held lines, see "A computer
+that can't keep up") may only be a busy start, and the speed on `base` can't settle it: this box needs 0.31 s of work
+per second of speech on `base` and keeps up on `small` (0.73), Riga's Intel Mac needs 0.32 and doesn't (1.2 to 1.8). So
+`small` has to be tried again:
 
-- **Why 0.15:** `small` takes 1.9 (this box, quiet) to 3.8 times (Riga) the work of `base`, so under 0.15 on `base`
-  means about 0.6 or less on `small`. Riga's Intel Mac takes 0.32 to 0.47 on `base`, twice the limit or more, so it
-  keeps starting on `base`, also after an early step-down (tested with those timings).
-- **Who doesn't get it back early:** a computer in between, 0.15 or more on `base`. If it was busy once, it still waits
-  for the 30 days or a new version. `small` is at the edge there (docs/intel-latency.md: at 0.6 to 0.7 the lag still
-  reaches 16 to 32 s), and from `base` alone it can't be told from a computer that is too slow.
-- **A fast computer that is busy at every launch** steps down at every launch, so each first minute is late again.
+| Launch | Only busy once | Too slow (Riga) |
+|---|---|---|
+| 1 | early step-down, remembered for now | the same |
+| 2, the next with a meeting | starts on `base` | starts on `base` |
+| 3 | starts on `small` and stays there | starts on `small`, steps down again: **one more slow first minute** |
+| Later | `small` | `base` for 30 days, then one try of `small` per 30 days, as before |
+
+- Launch 2 counts once it has measured 8 lines. Opening the app without a meeting, or a very short one, uses up nothing.
+- A second step-down within 60 days of the last (`AGAIN_S`) is remembered for 30 days, early or not. So is a first one
+  that 6 measured lines back: **a computer busy for longer than its first lines can still stay on `base` for 30 days**,
+  unless the next point applies.
+- **Plenty of room:** once 8 lines in a row on `base`, all with text Whisper was sure of, need under 0.15 together
+  (`FORGET_RTF`), the step-down is forgotten, whatever caused it, and the next launch starts on `small`. `small` takes
+  1.9 to 3.8 times the work of `base`, so it needs about 0.6 or less there; Riga is at twice the limit or more.
+- The running meeting always stays on `base`.
+- A computer that is busy at every launch steps down again: one with plenty of room at every launch, others stay on
+  `base` for the 30 days from the second time on.
 
 Minute 1 in the benchmark, the same command run twice with `--state FILE` (the first run is a first launch, the
 second starts on what the first one saved), 3 minutes, voices on. The box was busy with other jobs (load 8.6 and
@@ -332,11 +341,11 @@ held lines instead (not tried) would lose as much speech, only earlier.
 load, 50 s of speech, box load 14.1 and 14.5). One slow held line, with quick ones around it, changes and saves nothing
 (tested with timings fed in; `small` keeping up was not run in a real meeting). What can still differ from 57073e6: a
 computer so busy at start-up that the warm-up and the first line, or two held lines in a row, are both that slow goes
-to `base`, even if it would have kept up later. It remembers that only until `base` shows plenty of room ("Remembered
-step-down" above).
+to `base`, even if it would have kept up later. A later launch tries `small` again ("Remembered step-down" above).
 
 This is mostly the first meeting on a new slow computer: the step-down is remembered (above), so the next launch starts
-on `base`. It comes back after 30 days, after a meeting where `base` had plenty of room, in a new version of the app, or while `base` is not on disk.
+on `base`. It comes back once on the launch after that if the step-down was an early one, then after 30 days, in a new
+version of the app, or while `base` is not on disk.
 
 **Late for how long** (one meeting on 2 cores, after): captions are under 20 s late from the fourth or fifth line on.
 The voice still has the held lines to play first: French is about 20 s late at the end of the 150 s, Spanish 30 to
