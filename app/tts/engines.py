@@ -50,6 +50,18 @@ def _resample(pcm: np.ndarray, sr_in: int, sr_out: int) -> np.ndarray:
     return soxr.resample(pcm, sr_in, sr_out).astype(np.int16)
 
 
+_TRANSFORMERS_LOCK = threading.Lock()
+
+
+def _from_transformers(*names: str) -> list:
+    """`from transformers import ...`, safe while another voice is importing it for the first time: transformers
+    swaps itself in sys.modules when its import ends, so an import that waited for that gets a module without names."""
+    import transformers  # noqa: F401  (waits for that import; what it returns may be the old module)
+
+    with _TRANSFORMERS_LOCK:   # each name imports more modules, which import each other
+        return [getattr(sys.modules["transformers"], n) for n in names]
+
+
 # ------------------------------------------------------------------ Piper
 
 DEFAULT_PIPER_VOICES = {"fr_FR-siwis-medium", "es_MX-ald-medium", "ru_RU-denis-medium", "pt_BR-cadu-medium",
@@ -170,6 +182,7 @@ class PiperTts:
                 from ..packages import activate_libs
 
                 activate_libs()
+                _from_transformers("BertTokenizer")   # Piper imports it by itself
             _PIPER_LOADED[path] = PiperVoice.load(path, download_dir=PIPER_DIR)
             _share_cpu(_PIPER_LOADED[path], path)
         self._pv = _PIPER_LOADED[path]
@@ -252,8 +265,9 @@ class SpeechT5Tts:
 
     def __init__(self, cfg: TtsCfg, out_sr: int):
         import torch
-        from transformers import SpeechT5ForTextToSpeech, SpeechT5HifiGan, SpeechT5Processor
 
+        SpeechT5ForTextToSpeech, SpeechT5HifiGan, SpeechT5Processor = _from_transformers(
+            "SpeechT5ForTextToSpeech", "SpeechT5HifiGan", "SpeechT5Processor")
         self.cfg = cfg
         self.out_sr = out_sr
         voice = cfg.voice or "female"
@@ -344,8 +358,8 @@ class MmsTts:
 
     def __init__(self, cfg: TtsCfg, out_sr: int):
         import torch
-        from transformers import AutoTokenizer, VitsModel
 
+        AutoTokenizer, VitsModel = _from_transformers("AutoTokenizer", "VitsModel")
         self.cfg = cfg
         self.out_sr = out_sr
         self.voice = "default"
@@ -405,7 +419,8 @@ class TtsRunner:
     """Runs the (blocking) engine in a worker thread and reports timing.
 
     With lazy=True the engine is loaded by `await load()` in the background (the Wolof model takes
-    a few seconds), and synth() waits for it instead of failing.
+    a few seconds), and synth() waits for it instead of failing. After a failed load the next line loads it
+    again, then a line every 5, 10, ... 30 s at most.
     """
 
     def __init__(self, cfg: TtsCfg, out_sr: int, lazy: bool = False):
@@ -413,14 +428,22 @@ class TtsRunner:
         self.out_sr = out_sr
         self.engine = None
         self.error = ""
-        self.ready = asyncio.Event()
+        self.ready = asyncio.Event()   # no load is running: there is an engine, or the last load failed
+        self._load_lock = asyncio.Lock()
+        self._fails = 0
+        self._retry_at = 0.0
         if not lazy:
             self.reload(cfg)
             self.ready.set()
 
     async def load(self) -> None:
-        await asyncio.to_thread(self.reload, self.cfg)
-        self.ready.set()  # on the event loop, not from the worker thread
+        async with self._load_lock:
+            if self.engine is None:
+                self.ready.clear()   # lines wait for this load instead of failing with the last one's error
+                await asyncio.to_thread(self.reload, self.cfg)
+                self._fails = 0 if self.engine else self._fails + 1
+                self._retry_at = time.monotonic() + min(30, 5 * (self._fails - 1))
+            self.ready.set()  # on the event loop, not from the worker thread
 
     def reload(self, cfg: TtsCfg) -> None:
         self.cfg = cfg
@@ -451,6 +474,8 @@ class TtsRunner:
     async def synth(self, text: str, speed: float = 1.0) -> tuple[np.ndarray, float]:
         if not self.ready.is_set():
             await asyncio.wait_for(self.ready.wait(), 120)
+        if self.engine is None and time.monotonic() >= self._retry_at:
+            await self.load()
         if self.engine is None:
             raise RuntimeError(self.error or "no TTS engine")
         t0 = time.monotonic()
