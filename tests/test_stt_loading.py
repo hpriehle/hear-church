@@ -32,8 +32,10 @@ class Stt:
         self.waits.append(s)
 
 
-async def _meeting(monkeypatch, engine="faster-whisper", load_s=0.0, work_s=0.0, early=0, late=0, bound=None):
-    """`early` lines said at once, then recognition loads, then `late` lines said just after it is ready."""
+async def _meeting(monkeypatch, engine="faster-whisper", load_s=0.0, work_s=0.0, early=0, across=0, late=0,
+                   bound=None):
+    """`early` lines said at once, then recognition loads; `across` lines begun before it is ready and finished after,
+    then `late` lines said just after."""
     if bound is not None:
         monkeypatch.setattr(pipeline, "MAX_HELD_S", bound)
     p = Pipeline.__new__(Pipeline)
@@ -55,17 +57,19 @@ async def _meeting(monkeypatch, engine="faster-whisper", load_s=0.0, work_s=0.0,
     done = []
     p._finalize = lambda rec: done.append(rec)
 
-    def say(n):
+    def say(n, began=0.0):
         t = time.monotonic()
-        p.chunk_q.put_nowait(SimpleNamespace(start_s=0, duration=1, voiced_s=1.0, reason="x", t_speech_start=t,
+        p.chunk_q.put_nowait(SimpleNamespace(start_s=0, duration=1, voiced_s=1.0, reason="x", t_speech_start=began or t,
                                              t_speech_end=t, t_cut=t, audio=n, meeting=""))
     task = asyncio.create_task(p._stt_stage())
     for n in range(early):
         say(n)
     await p.load_stt()
-    for n in range(early, early + late):
+    for n in range(early, early + across):
+        say(n, p._stt_ready_at - 0.01)
+    for n in range(early + across, early + across + late):
         say(n)
-    while len(done) < early + late:
+    while len(done) < early + across + late:
         await asyncio.sleep(0.01)
     task.cancel()
     return p, stt, done
@@ -93,6 +97,12 @@ async def test_lines_said_after_loading_follow_the_normal_limit(monkeypatch):
     assert stt.heard == [0, 1, 2, 5] and p.stt_skipped == 2
 
 
+async def test_the_line_being_said_when_loading_ends_is_recognised(monkeypatch):
+    p, stt, _ = await _meeting(monkeypatch, load_s=LIMIT * 2, work_s=LIMIT * 0.7, early=3, across=1, late=2)
+    assert stt.heard == [0, 1, 2, 3, 5] and p.stt_skipped == 1
+    assert stt.waits[:4] == [0.0] * 4
+
+
 async def test_held_lines_have_an_upper_bound(monkeypatch):
     p, stt, _ = await _meeting(monkeypatch, load_s=LIMIT * 3, early=4, bound=LIMIT * 2)
     assert stt.heard == [3] and p.stt_skipped == 3
@@ -118,13 +128,15 @@ async def test_held_lines_are_voiced_late_and_later_ones_are_not(monkeypatch):
                  SimpleNamespace(publish=lambda *a, **k: None))
     ch.avg_tts_s = 0.0
 
-    async def voiced(said_at):
-        rec = ChunkRecord(seq=1, audio_start_s=0, audio_dur_s=1, voiced_s=1, cut_reason="x", t_speech_start=said_at,
-                          t_speech_end=said_at, t_cut=said_at, en="Amen.")
+    async def voiced(said_at, began=0.0):
+        rec = ChunkRecord(seq=1, audio_start_s=0, audio_dur_s=1, voiced_s=1, cut_reason="x",
+                          t_speech_start=began or said_at, t_speech_end=said_at, t_cut=said_at, en="Amen.")
         rec.out = {"uk": LangResult(text="Амінь.")}
         await ch._tts_one(rec)
         return rec.out["uk"].status != "dropped"
     assert await voiced(ready_at - 30)
     assert not await voiced(ready_at - channel.MAX_HELD_S - 5)
+    p._stt_ready_at = ready_at - 31        # it was being said when recognition got ready
+    assert await voiced(ready_at - 30, began=ready_at - 35)
     p._stt_ready_at = ready_at - 60        # recognition was ready before this line was said: it is just late
     assert not await voiced(ready_at - 30)

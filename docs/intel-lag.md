@@ -236,27 +236,30 @@ the Riga windows carry. Measured on `base`, 3 cores, 120 s of each kind of sound
 ## A meeting started while speech recognition loads
 
 Added Dec 30, 2026. A meeting started right after launch lost its first lines ("speech recognition 21s behind:
-skipping to newer speech"): the skip-ahead counted the time the model took to load as being behind. A line said
-before recognition was ready is now recognised, captioned and voiced however late it is, up to `MAX_HELD_S` (240 s,
-`app/channel.py`): the limit lines waiting for a voice already have, past which a line would be shown but not heard.
-Its wait doesn't count towards the step-down. Every line said after that follows the 12 s rule as before.
+skipping to newer speech"): the skip-ahead counted the time the model took to load as being behind. A line begun
+before recognition was ready, also the one being said at that moment, is now recognised, captioned and voiced however
+late it is, up to `MAX_HELD_S` (240 s, `app/channel.py`): the limit lines waiting for a voice already have, past which
+a line would be shown but not heard. Its wait doesn't count towards the step-down. Every line begun after that follows
+the 12 s rule as before.
 
 Real app on the Beelink (Intel N95, 4 cores), English read aloud for 150 s, French and Spanish with their voices and
 the real translator, meeting started as soon as the app answered. "Late" = at the line's turn to be recognised.
 
 | | `small`, before | `small`, after | `base` + 20 s of load, before | `base` + 20 s of load, after |
 |---|---|---|---|---|
-| Model loaded in | 26.2 s | 27.3 s | 20 + 3.5 s | 20 + 4.2 s |
-| Line 1 late: loading + queue | 20.8 + 0 s, skipped | 22.7 + 0 s, heard | 19.0 + 0 s, skipped | 20.1 + 0 s, heard |
-| Lines said while loading, heard | 1 of 3 | 3 of 3 | 1 of 3 | 3 of 3 |
-| Lines skipped after that, of 15 | 8 | 12 | 3 | 0 |
-| Most a later line was late | 27 s | 73 s | 15 s | 7 s |
-| Under 5 s late from | never for long | never for long | 125 s | 37 s |
-| Box load, median | 11.3 | 14.4 | 12.4 | 6.4 |
+| Model loaded in | 26.2 s | 35.6 s | 20 + 3.5 s | 20 + 3.6 s |
+| Line 1 late: loading + queue | 20.8 + 0 s, skipped | 29.5 + 0 s, heard | 19.0 + 0 s, skipped | 19.6 + 0 s, heard |
+| Lines begun while loading, heard in both languages | 1 of 4 | 5 of 5 | 1 of 4 | 4 of 4 |
+| Lines after those, skipped by recognition | 7 of 14 | 12 of 13 | 2 of 14 | 2 of 14 |
+| Most a later line was late | 27 s | 120 s | 15 s | 24 s |
+| Under 5 s late from | never for long | never | 125 s | 72 s |
+| Box load, median | 11.3 | 12.3 | 12.4 | 9.2 |
 
-The load differs between the columns (other jobs), so only the first three rows are the change alone.
+One run per column, and the load differs between them (other jobs), so only the first three rows are the change alone.
 
 **The cost on a computer that can't keep up:** it recognises the held lines first, and what is said meanwhile is then
-skipped in one go. In the `small` run (2.6 s of work per second of speech) the three held lines took about 75 s, and the next 8
-lines (about a minute of speech) were skipped. The gap is roughly the loading time times the work per second of
-speech, less 12 s (worked out, not measured): a 25 s load leaves none at 0.45, about 8 s at 0.8.
+skipped in one go. In the `small` run (1.8 s of work per second of speech at the step-down, more before it) the five
+held lines took over two minutes, and the next 12 lines (about 105 s of speech) were skipped: the first line after
+them was the last of the talk. On `base` the gap was 2 lines, about 18 s. The gap is roughly the length of the held
+lines times the work per second of speech, less 12 s (worked out, not measured), and the held lines are the loading
+time plus up to one line (10 s).

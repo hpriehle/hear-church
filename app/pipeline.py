@@ -545,13 +545,13 @@ class Pipeline:
                 ch.mt_q.put_nowait(rec)
 
     def stt_held(self, line: Chunk | ChunkRecord) -> bool:
-        """Said while CPU speech recognition was still loading: late because of that, not because it is slow."""
-        return self.stt.engine == "faster-whisper" and line.t_speech_end < self._stt_ready_at
+        """Begun while CPU speech recognition was still loading: late because of that, not because it is slow."""
+        return self.stt.engine == "faster-whisper" and line.t_speech_start < self._stt_ready_at
 
     def _behind(self, chunk: Chunk, rec: ChunkRecord) -> bool:
         """CPU speech recognition slower than the speaker: skip this chunk (marked on `rec`) when it
         was said long ago and newer speech is waiting, so captions catch up instead of drifting a minute behind.
-        Apple Silicon (mlx) is many times faster than real time and never skips. A line said while recognition was
+        Apple Silicon (mlx) is many times faster than real time and never skips. A line begun while recognition was
         loading is only skipped once it is too old to be voiced (MAX_HELD_S)."""
         if self.stt.engine != "faster-whisper":
             return False
