@@ -54,6 +54,8 @@ class Channel:
         self.avg_clip_s = 4.0
         self.avg_tts_s = 0.5
         self.load_wait_s = 0.0   # how long lines waited for the voice to load; 0 again once caught up
+        self.held_late_s = 0.0   # how late the last line held for speech recognition starts; 0 again once caught up
+        self.held_at = 0.0       # when that was (monotonic)
         self.behind_s: float | None = None   # the last caption's delay behind the speaker (shown on the Mac's transcript)
         self.recording = None
         self._last_stage_log: dict[str, float] = {}
@@ -86,7 +88,9 @@ class Channel:
         limit = self.backlog.drop_above_s
         if self.tts.engine is None or rec.t_speech_end < self.tts.ready_at or self.p.stt_held(rec):
             return max(limit, MAX_HELD_S)
-        return limit + max(0.0, self.load_wait_s - LOAD_WAIT_FADE * (time.monotonic() - self.tts.ready_at))
+        now = time.monotonic()
+        return limit + max(0.0, self.load_wait_s - LOAD_WAIT_FADE * (now - self.tts.ready_at),
+                           self.held_late_s - LOAD_WAIT_FADE * (now - self.held_at))
 
     @property
     def idle(self) -> bool:
@@ -228,7 +232,9 @@ class Channel:
         age = time.monotonic() - (res.t_ref_end or rec.t_speech_end)
         projected = age + self.avg_tts_s + self.mixer.backlog_s   # when this would start playing
         if projected <= self.backlog.drop_to_s:
-            self.load_wait_s = 0.0
+            self.load_wait_s = self.held_late_s = 0.0
+        elif self.idle:   # the held lines have been heard: a late line now is slow recognition or translation
+            self.held_late_s = 0.0
         if projected > self._late_limit(rec):
             res.status, res.note = "dropped", f"audio skipped (would start {projected:.0f}s behind)"
             self.p.lang_done(rec)
@@ -254,6 +260,9 @@ class Channel:
         self.avg_tts_s = 0.7 * self.avg_tts_s + 0.3 * ms / 1000
         res.speed = speed
         res.t_audio_ready = time.monotonic()
+        if self.p.stt_held(rec):   # the lines after it wait for its sound: they may be about as late
+            self.held_at = res.t_audio_ready
+            self.held_late_s = self.held_at - (res.t_ref_end or rec.t_speech_end) + self.mixer.backlog_s
         limit = self._late_limit(rec)
         clip = Clip(rec.seq, pcm, {"t_ref": (res.t_ref_end or rec.t_speech_end) + limit - self.backlog.drop_above_s,
                                    "limit": limit})

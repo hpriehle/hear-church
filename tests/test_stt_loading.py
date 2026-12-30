@@ -113,7 +113,8 @@ async def test_apple_silicon_never_skips_and_holds_nothing(monkeypatch):
     assert stt.heard == [0, 1, 2, 3] and not any(p.stt_held(r) for r in done)
 
 
-async def test_held_lines_are_voiced_late_and_later_ones_are_not(monkeypatch):
+def _voicing(monkeypatch, pcm):
+    """A channel (1 s limit on being late) whose voice was ready long before recognition, and a line said into it."""
     monkeypatch.setattr(channel, "encode_clip", lambda *a: b"")
     ready_at = time.monotonic()
     p = SimpleNamespace(settings=Settings(backlog=BacklogCfg(drop_above_s=1, speedup_full_s=0.8)), records={},
@@ -122,8 +123,8 @@ async def test_held_lines_are_voiced_late_and_later_ones_are_not(monkeypatch):
     p.stt_held = lambda line: Pipeline.stt_held(p, line)
 
     async def synth(text, speed):
-        return np.ones(10, np.int16), 0.0
-    tts = SimpleNamespace(engine=object(), ready_at=ready_at - 100, synth=synth)   # the voice was ready long before
+        return pcm.copy(), 0.0
+    tts = SimpleNamespace(engine=object(), ready_at=ready_at - 100, synth=synth)
     ch = Channel(p, SimpleNamespace(code="uk"), None, tts, Mixer(16000), None,
                  SimpleNamespace(publish=lambda *a, **k: None))
     ch.avg_tts_s = 0.0
@@ -134,9 +135,28 @@ async def test_held_lines_are_voiced_late_and_later_ones_are_not(monkeypatch):
         rec.out = {"uk": LangResult(text="Амінь.")}
         await ch._tts_one(rec)
         return rec.out["uk"].status != "dropped"
+    return p, ch, voiced, ready_at
+
+
+async def test_held_lines_are_voiced_late_and_later_ones_are_not(monkeypatch):
+    p, ch, voiced, ready_at = _voicing(monkeypatch, np.ones(10, np.int16))
     assert await voiced(ready_at - 30)
     assert not await voiced(ready_at - channel.MAX_HELD_S - 5)
     p._stt_ready_at = ready_at - 31        # it was being said when recognition got ready
     assert await voiced(ready_at - 30, began=ready_at - 35)
+    ch.mixer.clear()                       # all heard
     p._stt_ready_at = ready_at - 60        # recognition was ready before this line was said: it is just late
     assert not await voiced(ready_at - 30)
+
+
+async def test_lines_after_the_held_ones_are_voiced_while_their_sound_plays(monkeypatch):
+    p, ch, voiced, ready_at = _voicing(monkeypatch, np.full(6400, 8000, np.int16))   # 0.4 s of sound each
+    for _ in range(6):
+        assert await voiced(ready_at - 3)
+    assert ch.mixer.backlog_s > 2.3                 # over the normal limit of 1 s
+    for _ in range(3):                              # recognised at once, but their turn comes after the held ones
+        assert await voiced(time.monotonic())
+    assert len(ch.mixer.queue) == 9                 # and nothing was pushed out
+    assert all(time.monotonic() - c.meta["t_ref"] < 1 for c in list(ch.mixer.queue)[6:])
+    ch.held_at -= 60                                # still that far behind a minute later: the extra time has run out
+    assert not await voiced(time.monotonic())
