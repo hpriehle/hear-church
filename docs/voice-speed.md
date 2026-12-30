@@ -86,16 +86,18 @@ two without busy-waiting, was not reliably faster. Measured again at load 5.6 wi
 
 ## The choice for Ukrainian (open: Harrison picks by listening)
 
-Until he does, Ukrainian stays slower than speech on a computer without a fast graphics chip, and lines get skipped.
+Until he does, Ukrainian stays slower than speech on a computer without a fast graphics chip, and lines get skipped:
+in the checker's meeting on this box with French and Ukrainian on, 1 of 18 Ukrainian lines was heard, 12 of 18 French.
 Seconds to make a long line / seconds it lasts, two cores busy (load 5), all three measured in turn:
 
 | Option | Make / length | Download | Licence of the recordings | Same text to hear |
 |---|---|---|---|---|
 | Keep `uk_UA-tetiana-high` | 2.43 | 114 MB | Apache-2.0 (docs/licence-check.md) | https://uplink.clntacq.com/s/V45ZSlT4719nesRQhCllVQ |
-| `uk_UA-ukrainian_tts-medium`, its speaker "tetiana" | 0.26 | 77 MB | CC0 | https://uplink.clntacq.com/s/203QOxI0hEsb_xlRcpa2EQ |
-| `uk_UA-lada-medium`, another woman | 0.26 (0.33 in the checker's run) | 63 MB | Apache-2.0 | https://uplink.clntacq.com/s/s9IsbfhK-r0g1fb-0RxSlQ |
+| `uk_UA-ukrainian_tts-medium`, its speaker "tetiana" | 0.26 (0.37 in the checker's run) | 77 MB | CC0 | https://uplink.clntacq.com/s/203QOxI0hEsb_xlRcpa2EQ |
+| `uk_UA-lada-medium`, another woman | 0.26 (0.30 and 0.33 in the checker's runs) | 63 MB | Apache-2.0 | https://uplink.clntacq.com/s/s9IsbfhK-r0g1fb-0RxSlQ |
 
 The two lighter ones would sound different. A switch is its own task and also has to settle: every computer, or only
-those without a fast graphics chip; and what happens to churches that already have the current voice. The other
+those without a fast graphics chip; and what happens to churches that already have the current voice. ukrainian_tts holds three
+speakers: without "tetiana" = 2 in `PIPER_SPEAKERS` it speaks as speaker 0, "lada". The other
 Ukrainian voice offered today, `uk_UA-oleksa-high`, has the same size and quality level as tetiana-high, so it is
 probably as slow (not measured).
