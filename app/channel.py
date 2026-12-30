@@ -30,7 +30,7 @@ if TYPE_CHECKING:  # pragma: no cover
 
 log = logging.getLogger("channel")
 
-MAX_HELD_S = 240.0        # a line said before its voice was ready is heard, unless it would start later than this
+MAX_HELD_S = 240.0        # a line said before recognition or its voice was ready is heard, unless later than this
 MAX_LOAD_WAIT_S = 60.0   # the most that waiting for the voice can add to backlog.drop_above_s for the lines after
 LOAD_WAIT_FADE = 0.2     # that addition shrinks by this much per second: slower than speech at max_speed catches up
 
@@ -84,7 +84,7 @@ class Channel:
     def _late_limit(self, rec: ChunkRecord) -> float:
         """How far behind the speaker this line may start before its sound is skipped."""
         limit = self.backlog.drop_above_s
-        if self.tts.engine is None or rec.t_speech_end < self.tts.ready_at:
+        if self.tts.engine is None or rec.t_speech_end < self.tts.ready_at or self.p.stt_held(rec):
             return max(limit, MAX_HELD_S)
         return limit + max(0.0, self.load_wait_s - LOAD_WAIT_FADE * (time.monotonic() - self.tts.ready_at))
 
