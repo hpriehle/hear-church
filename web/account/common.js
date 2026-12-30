@@ -61,6 +61,12 @@ const HC = {
     return (Number.isInteger(v) ? String(v) : v.toFixed(1));
   },
 
+  // Time used or left, from minutes: two decimals like the Mac app, and never "0" while there is some.
+  hoursOf(minutes) {
+    const h = Math.round(minutes / 60 * 100) / 100;
+    return minutes > 0 && h === 0 ? "<0.01" : String(h);
+  },
+
   date(t) {
     return new Date(t * 1000).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
   },

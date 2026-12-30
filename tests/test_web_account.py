@@ -442,6 +442,36 @@ def test_one_click_asks_first_on_the_web_and_in_the_app():
     assert "if oneClick { confirmBuy = x }" in swift and 'on \\(b.card?.short ?? "your card")?' in swift
 
 
+def test_a_little_time_used_or_left_never_reads_as_0():
+    import json
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    if not shutil.which("node"):
+        pytest.skip("needs node to run the page's script")
+    web_dir = Path(__file__).resolve().parent.parent / "web/account"
+    page = (web_dir / "account.js").read_text(encoding="utf-8")
+    overview = page[page.index("function renderOverview"):page.index("function typeText")]
+    script = (web_dir / "common.js").read_text(encoding="utf-8").replace('"use strict";', "") + overview + """
+      const els = {}, $ = (id) => els[id] ??= { tBodies: [{}] };
+      const show = (free, paid, used) => {
+        bill = { billing: "credits", balance: { free_left_min: free, balance_min: paid },
+                 free_hours_left: Math.round(free / 0.6) / 100, paid_hours_left: Math.round(paid / 0.6) / 100 };
+        renderOverview({ meetings: used.map((m) => ({ started_at: 0, languages: ["fr"], minutes: m,
+                                                      language_hours: Math.round(m / 0.6) / 100 })) });
+        return [$("ov-free").textContent, $("ov-paid").textContent,
+                [...$("meetings").tBodies[0].innerHTML.matchAll(/<td>([^<]*)<\\/td><\\/tr>/g)].map((x) => x[1])];
+      };
+      console.log(JSON.stringify([show(1.5, 1.67, [1, 2, 0.17, 0, 90]), show(0, -3, []), show(0.1, 660, []),
+                                  [5, 10, 0.5, 11].map(HC.hours)]));"""
+    script = "var bill, typeText = () => '', document = { querySelector: () => ({}) };" + script
+    r = subprocess.run(["node", "-"], input=script, capture_output=True, text=True, encoding="utf-8")
+    assert r.returncode == 0, r.stderr
+    assert json.loads(r.stdout) == [["0.03", "0.03", ["0.02", "0.03", "&lt;0.01", "0", "1.5"]], ["0", "0", []],
+                                    ["<0.01", "11", []], ["5", "10", "0.5", "11"]]
+
+
 def test_church_choices_match_the_mac_app():
     from pathlib import Path
 

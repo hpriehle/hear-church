@@ -75,8 +75,8 @@ function renderOverview(usage) {
   $("ov-type").textContent = typeText();
   if (credits) {
     $("ov-free-stat").hidden = !!bill.free_trial;   // the monthly free hour starts after the trial
-    $("ov-free").textContent = HC.hours(bill.free_hours_left);
-    $("ov-paid").textContent = HC.hours(Math.max(0, bill.paid_hours_left));
+    $("ov-free").textContent = HC.hoursOf(bill.balance.free_left_min);
+    $("ov-paid").textContent = HC.hoursOf(Math.max(0, bill.balance.balance_min));
     $("ov-message").textContent = bill.free_trial ? bill.free_trial.text   // a new congregation's free trial
       : bill.out_of_credit ? bill.message : "Every month starts with a free language-hour.";
   }
@@ -84,7 +84,7 @@ function renderOverview(usage) {
   $("meetings").hidden = !rows.length;
   $("no-meetings").hidden = !!rows.length;
   $("meetings").tBodies[0].innerHTML = rows.map((m) =>
-    `<tr><td>${HC.date(m.started_at)}</td><td>${HC.esc((m.languages || []).join(", "))}</td><td>${HC.hours(m.language_hours)}</td></tr>`).join("");
+    `<tr><td>${HC.date(m.started_at)}</td><td>${HC.esc((m.languages || []).join(", "))}</td><td>${HC.esc(HC.hoursOf(m.minutes))}</td></tr>`).join("");
 }
 
 function typeText() {
