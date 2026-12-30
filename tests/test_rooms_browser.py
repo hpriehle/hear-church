@@ -10,11 +10,13 @@ import socket
 import threading
 from pathlib import Path
 
+import numpy as np
 import pytest
 import uvicorn
 from websockets.sync.client import connect
 
 from app import main
+from app.broadcast.stream import encode_clip
 from app.hear import demo
 from test_hear import hear, make_cong  # noqa: F401  (fixture)
 
@@ -135,6 +137,44 @@ def test_room_picker_and_demo(hear, hub, tmp_path, monkeypatch):  # noqa: F811
     for s in list(hear.live.sessions.values()):
         if getattr(s, "replay", None):
             loop.call_soon_threadsafe(s.replay.cancel)
+
+
+def test_sound_label_follows_the_sound(hear, hub):  # noqa: F811
+    """"Live" only while there is sound: not when unmuting a stream that is still loading, or one that ran dry."""
+    port, _ = hub
+    st = main.S.settings.stream
+    five_s = bytes([0]) + encode_clip(np.zeros(5 * st.sample_rate, np.int16), st.sample_rate, st.bitrate_kbps)
+    _, token = make_cong(hear)
+    with pw.sync_playwright() as p:
+        b = p.chromium.launch(args=["--autoplay-policy=no-user-gesture-required"])
+        pg = b.new_context(**IPHONE).new_page()
+        # a phone refuses sound before the first tap; headless Chromium never does
+        pg.add_init_script("""{ const P = HTMLMediaElement.prototype, play = P.play; let first = true;
+            P.play = function () { if (!first) return play.call(this);
+                first = false; return Promise.reject(new DOMException("", "NotAllowedError")); }; }""")
+
+        def label(text):
+            pg.wait_for_function("t => document.getElementById('audioState').textContent === t", arg=text, timeout=15000)
+
+        def mute_unmute():
+            return pg.evaluate("""() => { const m = document.getElementById('mute'), s = document.getElementById('audioState');
+                m.click(); const muted = s.textContent; m.click();
+                return [muted, s.textContent, window.__listener.audio.readyState >= 3]; }""")
+
+        mac = engine(port, token, ["fr"])   # live, but no sound sent yet
+        pg.goto(f"http://127.0.0.1:{port}/dakar-ward#french")
+        pg.click("#startBtn")
+        label("Loading…")
+        assert mute_unmute() == ["Tap to listen · use headphones", "Loading…", False]
+        mac.send(five_s)
+        label("Live")
+        assert mute_unmute() == ["Tap to listen · use headphones", "Live", True]   # playing: live at once
+        label("Loading…")                                                          # the five seconds are over
+        assert mute_unmute() == ["Tap to listen · use headphones", "Loading…", False]
+        mac.send(five_s)
+        label("Live")
+        mac.close()
+        b.close()
 
 
 async def _start_demo(hear):  # noqa: F811
