@@ -32,25 +32,25 @@
   const $ = (id) => document.getElementById(id);
   // The page's own words: French for the legacy ward page; on /c/<slug> the phone's language (en/fr/es/ru).
   const UI_TEXT = {
-    fr: { conn: ["Connecté", "Connexion…", "Reconnexion…"], mute: "Couper le son", unmute: "Activer le son",
+    fr: { conn: ["Connecté", "Connexion…", "Reconnexion…"], resound: "Reconnexion du son…", mute: "Couper le son", unmute: "Activer le son",
           tap: "Touchez pour écouter · utilisez des écouteurs", tapBtn: "Touchez le bouton pour activer le son",
           notLive: "En attente", live: "En direct", loading: "Chargement…", title: "Traduction en direct",
           off: "Cette traduction est arrêtée pour le moment.", liveWait: "En direct — la traduction va s'afficher ici.",
           done: "La traduction est terminée.", begin: "La traduction commencera au début de la réunion.",
           speaker: "L'orateur parle {name}. Écoutez dans la salle.", mainRoom: "Salle principale" },
-    en: { conn: ["Connected", "Connecting…", "Reconnecting…"], mute: "Mute", unmute: "Turn sound on",
+    en: { conn: ["Connected", "Connecting…", "Reconnecting…"], resound: "Reconnecting sound…", mute: "Mute", unmute: "Turn sound on",
           tap: "Tap to listen · use headphones", tapBtn: "Tap the button to turn the sound on",
           notLive: "Waiting", live: "Live", loading: "Loading…", title: "Live translation",
           off: "This translation is paused for now.", liveWait: "Live — the translation will appear here.",
           done: "The translation has ended.", begin: "The translation will begin when the meeting starts.",
           speaker: "The speaker is speaking {name}. Listen in the room.", mainRoom: "Main room" },
-    es: { conn: ["Conectado", "Conectando…", "Reconectando…"], mute: "Silenciar", unmute: "Activar el sonido",
+    es: { conn: ["Conectado", "Conectando…", "Reconectando…"], resound: "Reconectando el sonido…", mute: "Silenciar", unmute: "Activar el sonido",
           tap: "Toque para escuchar · use auriculares", tapBtn: "Toque el botón para activar el sonido",
           notLive: "En espera", live: "En vivo", loading: "Cargando…", title: "Traducción en vivo",
           off: "Esta traducción está en pausa por ahora.", liveWait: "En vivo — la traducción aparecerá aquí.",
           done: "La traducción ha terminado.", begin: "La traducción empezará cuando comience la reunión.",
           speaker: "El orador está hablando {name}. Escuche en la sala.", mainRoom: "Sala principal" },
-    ru: { conn: ["Подключено", "Подключение…", "Переподключение…"], mute: "Выключить звук", unmute: "Включить звук",
+    ru: { conn: ["Подключено", "Подключение…", "Переподключение…"], resound: "Восстанавливаем звук…", mute: "Выключить звук", unmute: "Включить звук",
           tap: "Нажмите, чтобы слушать · используйте наушники", tapBtn: "Нажмите кнопку, чтобы включить звук",
           notLive: "Ожидание", live: "В эфире", loading: "Загрузка…", title: "Перевод в прямом эфире",
           off: "Этот перевод пока приостановлен.", liveWait: "В эфире — перевод появится здесь.",
@@ -356,7 +356,7 @@
   function restartAudio() {
     if (!soundOn) return;
     clearTimeout(audioTimer);
-    setState("Reconnexion du son…", "warn");
+    setState(U.resound, "warn");
     audioTimer = setTimeout(() => { if (soundOn) (MODE === "stream" ? startStream() : playNextClip()); }, audioDelay);
     audioDelay = Math.min(audioDelay * 2, 8000);
   }
