@@ -233,7 +233,7 @@ public static class HubClient
 
     /// <summary>POST /api/hc/topup: 1-click, the saved card pays for the bundle. Returns (message, null) when paid, or
     /// (null, url) when the bank wants 3-D Secure on Stripe's page.</summary>
-    public static async Task<(string? Paid, string? ConfirmUrl)> TopUp(int usd, string requestId, string token)
+    public static async Task<(string? Paid, string? ConfirmUrl)> TopUp(int usd, string requestId, bool link, string token)
     {
         var (json, status) = await Send("/api/hc/topup", new JsonObject { ["usd"] = usd, ["request_id"] = requestId }, token);
         var msg = Message(json);
@@ -243,7 +243,7 @@ public static class HubClient
             if (Str(json, "status") == "requires_action" && WebUrl(json) is { } url) return (null, url);
             return (msg ?? "Payment made. The hours show in a few seconds.", null);
         }
-        if (status == 402) throw new Failure(msg ?? "Your card was declined.");
+        if (status == 402) throw new Failure(msg ?? (link ? "The payment was declined." : "Your card was declined."));
         if (status == 409 && error is "no_card" or "needs_checkout") throw new NeedsCheckout(msg ?? "");
         if (status == 503) throw new Failure("Buying credit isn't set up yet. Write to support@hearchurch.com.");
         Check(json, status);

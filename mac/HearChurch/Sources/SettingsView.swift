@@ -1042,7 +1042,7 @@ private struct BillingSettings: View {
                 if opening { ProgressView().controlSize(.small) }
             }
         } footer: {
-            Text("Opens your account on hearchurch.com, already signed in: buy credit, change the card, see receipts, or redeem a code from Hear Church.")
+            Text("Opens your account on hearchurch.com, already signed in: buy credit, \(model.billing?.card?.isLink == true ? "change how you pay" : "change the card"), see receipts, or redeem a code from Hear Church.")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }
@@ -1157,7 +1157,7 @@ private struct BillingSettings: View {
         note = nil
         do {
             if oneClick {
-                switch try await HubClient.topUp(usd: usd, requestID: UUID().uuidString, token: token) {
+                switch try await HubClient.topUp(usd: usd, requestID: UUID().uuidString, link: model.billing?.card?.isLink == true, token: token) {
                 case .paid(let message):
                     note = message
                 case .confirm(let url):
@@ -1190,7 +1190,7 @@ private struct BillingSettings: View {
         defer { cardBusy = false }
         do {
             NSWorkspace.shared.open(try await HubClient.cardSetup(token: token))
-            note = "Enter the card on Stripe's page in your browser. It shows here within a minute."
+            note = "\(model.billing?.card?.isLink == true ? "Finish" : "Enter the card") on Stripe's page in your browser. It shows here within a minute."
             problem = nil
             watch()
         } catch is HubClient.SignedOut {

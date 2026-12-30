@@ -167,7 +167,7 @@ public sealed class BillingTab : SettingsTab
     {
         var open = Ui.Button("Buy credit / Manage billing…", () => _ = OpenAccount());
         open.IsEnabled = !_opening;
-        return Ui.Group(null, "Opens your account on hearchurch.com, already signed in: buy credit, change the card, see receipts, or redeem a code from Hear Church.",
+        return Ui.Group(null, $"Opens your account on hearchurch.com, already signed in: buy credit, {(Model.Billing?.Card?.IsLink == true ? "change how you pay" : "change the card")}, see receipts, or redeem a code from Hear Church.",
             _opening ? Ui.Row(8, open, Ui.Busy()) : (UIElement)open);
     }
 
@@ -257,7 +257,7 @@ public sealed class BillingTab : SettingsTab
         {
             if (oneClick)
             {
-                var (paid, url) = await HubClient.TopUp(usd, Guid.NewGuid().ToString(), token);
+                var (paid, url) = await HubClient.TopUp(usd, Guid.NewGuid().ToString(), Model.Billing?.Card?.IsLink == true, token);
                 if (url != null)
                 {
                     AppModel.Open(url);
@@ -299,7 +299,7 @@ public sealed class BillingTab : SettingsTab
         try
         {
             AppModel.Open(await HubClient.CardSetup(token));
-            _note = "Enter the card on Stripe's page in your browser. It shows here within a minute.";
+            _note = $"{(Model.Billing?.Card?.IsLink == true ? "Finish" : "Enter the card")} on Stripe's page in your browser. It shows here within a minute.";
             _problem = null;
             Watch();
         }

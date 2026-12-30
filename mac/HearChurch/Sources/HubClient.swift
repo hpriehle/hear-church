@@ -259,7 +259,7 @@ enum HubClient {
 
     /// POST /api/hc/topup: 1-click, the saved card pays for the bundle. .confirm(url): the bank wants 3-D Secure on
     /// Stripe's page. NeedsCheckout: no saved card (or the bank wants the full payment page): use Checkout instead.
-    static func topUp(usd: Int, requestID: String, token: String) async throws -> TopUpResult {
+    static func topUp(usd: Int, requestID: String, link: Bool, token: String) async throws -> TopUpResult {
         let (json, status) = try await send("/api/hc/topup", ["usd": usd, "request_id": requestID], token: token)
         let msg = message(json)
         switch (status, json["error"] as? String) {
@@ -268,7 +268,7 @@ enum HubClient {
                 return .confirm(url)
             }
             return .paid(msg ?? "Payment made. The hours show in a few seconds.")
-        case (402, _): throw Failure(message: msg ?? "Your card was declined.")
+        case (402, _): throw Failure(message: msg ?? (link ? "The payment was declined." : "Your card was declined."))
         case (409, "no_card"), (409, "needs_checkout"): throw NeedsCheckout(message: msg ?? "")
         case (503, _): throw Failure(message: "Buying credit isn't set up yet. Write to support@hearchurch.com.")
         default:
